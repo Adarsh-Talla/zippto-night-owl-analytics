@@ -1,0 +1,12 @@
+# Raw data & local secrets (never commit)
+data/raw/
+.env
+.streamlit/secrets.toml
+
+# Python & IDE
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store

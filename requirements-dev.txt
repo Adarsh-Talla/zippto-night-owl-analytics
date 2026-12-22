@@ -1,0 +1,6 @@
+-r requirements.txt
+scipy
+statsmodels
+matplotlib
+jupyter
+pytest
