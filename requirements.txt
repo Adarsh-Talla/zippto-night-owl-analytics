@@ -5,3 +5,4 @@ duckdb
 plotly
 pyarrow
 requests
+streamlit-option-menu

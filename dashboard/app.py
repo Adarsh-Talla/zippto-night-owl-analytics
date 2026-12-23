@@ -7,6 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
+from streamlit_option_menu import option_menu
 
 from chat_helper import answer_question
 from data_loader import (
@@ -21,21 +22,23 @@ from data_loader import (
 )
 from styles import inject_global_css, kpi_card, render_header, style_fig
 
-# Executive color palette (Stripe / Linear / Vercel light-mode harmony)
-NAVY = "#0F172A"
-SLATE = "#64748B"
-TEAL = "#059669"
-CORAL = "#DC2626"
-AMBER = "#D97706"
+# Zippto Night Owl cohesive chart palette
+NAVY = "#1E1B4B"       # Midnight Indigo
+SLATE = "#64748B"      # Muted slate
+TEAL = "#10B981"       # Emerald (Profit / Positive)
+CORAL = "#EF4444"      # Rose (Loss / Negative)
+AMBER = "#F59E0B"      # Amber (Day)
+INDIGO = "#4F46E5"     # Indigo (Night)
 MUTED = "#64748B"
 
 LAUNCH_DATE = pd.Timestamp("2026-08-03")
 
-VIEW_AI = "✨ Ask AI Analyst"
-VIEW_EXEC = "📊 Executive Overview"
-VIEW_ECON = "💰 Unit Economics & Simulator"
-VIEW_EXP = "🧪 Experiment & Forecast"
-ALL_VIEWS = [VIEW_AI, VIEW_EXEC, VIEW_ECON, VIEW_EXP]
+VIEW_EXEC = "Executive Overview"
+VIEW_AI = "Ask AI Analyst"
+VIEW_ECON = "Unit Economics"
+VIEW_EXP = "Experiment & Forecast"
+ALL_VIEWS = [VIEW_EXEC, VIEW_AI, VIEW_ECON, VIEW_EXP]
+ALL_VIEW_ICONS = ["speedometer2", "stars", "calculator", "graph-up-arrow"]
 
 SPOTLIGHT_CHIPS = [
     ("Why does Hyderabad lose −₹52/order?", "Which city has the worst night contribution margin per order and why?"),
@@ -118,10 +121,12 @@ def _preset_all_16_weeks() -> None:
 
 
 def _go_to_ai() -> None:
+    st.session_state["pending_nav_index"] = ALL_VIEWS.index(VIEW_AI)
     st.session_state["active_view"] = VIEW_AI
 
 
 def _launch_ai_question(prompt: str) -> None:
+    st.session_state["pending_nav_index"] = ALL_VIEWS.index(VIEW_AI)
     st.session_state["active_view"] = VIEW_AI
     st.session_state["pending_ai_prompt"] = prompt
 
@@ -138,6 +143,7 @@ def _init_filter_state() -> None:
     st.session_state.setdefault("flt_weeks", (9, 16))
     st.session_state.setdefault("flt_exp_groups", list(ALL_EXP_GROUPS))
     st.session_state.setdefault("active_view", VIEW_EXEC)
+    st.session_state.setdefault("pending_nav_index", None)
     st.session_state.setdefault("messages", [])
     st.session_state.setdefault("pending_ai_prompt", None)
 
@@ -377,57 +383,67 @@ def _render_executive_overview(
 
     with col_left:
         with st.container(border=True):
-            st.markdown('<div class="zo-card-title">Weekly Orders &amp; Net GMV Trend</div>', unsafe_allow_html=True)
+            st.markdown('<div class="zo-card-title">Weekly Trend (Day vs Night)</div>', unsafe_allow_html=True)
+            trend_metric = st.radio(
+                "View by:",
+                options=["Orders", "Net GMV", "Contribution Margin"],
+                horizontal=True,
+                key="exec_trend_metric",
+                label_visibility="collapsed",
+            )
+
             wk_day = (
                 filtered_orders[~filtered_orders["is_night"]]
                 .groupby("week_num", as_index=False)
-                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
+                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"), var_cm=("var_cm", "sum"))
             )
             wk_night = (
                 filtered_orders[filtered_orders["is_night"]]
                 .groupby("week_num", as_index=False)
-                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
+                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"), var_cm=("var_cm", "sum"))
             )
-            wk_total = (
-                filtered_orders.groupby("week_num", as_index=False)
-                .agg(net_gmv=("net_gmv", "sum"))
-                .sort_values("week_num")
-            )
+            if include_night_fixed and not sn_filtered.empty and not wk_night.empty:
+                sn_wk = sn_filtered.groupby("week_num", as_index=False)["fixed_night_cost"].sum()
+                wk_night = wk_night.merge(sn_wk, on="week_num", how="left")
+                wk_night["fixed_night_cost"] = wk_night["fixed_night_cost"].fillna(0.0)
+                wk_night["net_cm"] = wk_night["var_cm"] - wk_night["fixed_night_cost"]
+            else:
+                wk_night["net_cm"] = wk_night["var_cm"]
 
-            fig_wk = make_subplots(specs=[[{"secondary_y": True}]])
-            if not wk_day.empty:
-                fig_wk.add_trace(
-                    go.Bar(
-                        x=wk_day["week_num"],
-                        y=wk_day["orders"],
-                        name="Day / Late-Eve Orders",
-                        marker_color=SLATE,
-                        opacity=0.82,
-                    ),
-                    secondary_y=False,
-                )
-            if not wk_night.empty:
-                fig_wk.add_trace(
-                    go.Bar(
-                        x=wk_night["week_num"],
-                        y=wk_night["orders"],
-                        name="Night Orders (00–04 IST)",
-                        marker_color=TEAL,
-                        opacity=0.92,
-                    ),
-                    secondary_y=False,
-                )
-            fig_wk.add_trace(
-                go.Scatter(
-                    x=wk_total["week_num"],
-                    y=wk_total["net_gmv"] / 1e5,
-                    name="Total Net GMV (₹ Lakhs)",
-                    mode="lines+markers",
-                    line=dict(color=AMBER, width=2.4),
-                    marker=dict(size=6),
-                ),
-                secondary_y=True,
-            )
+            fig_wk = go.Figure()
+            if trend_metric == "Orders":
+                if not wk_day.empty:
+                    fig_wk.add_trace(
+                        go.Bar(x=wk_day["week_num"], y=wk_day["orders"], name="Day / Late-Eve (AMBER)", marker_color=AMBER, opacity=0.88)
+                    )
+                if not wk_night.empty:
+                    fig_wk.add_trace(
+                        go.Bar(x=wk_night["week_num"], y=wk_night["orders"], name="Night 00–04 IST (INDIGO)", marker_color=INDIGO, opacity=0.95)
+                    )
+                fig_wk.update_yaxes(title_text="Orders", tickformat=",")
+                fig_wk.update_layout(barmode="stack")
+            elif trend_metric == "Net GMV":
+                if not wk_day.empty:
+                    fig_wk.add_trace(
+                        go.Bar(x=wk_day["week_num"], y=wk_day["net_gmv"] / 1e5, name="Day / Late-Eve (₹ L)", marker_color=AMBER, opacity=0.88)
+                    )
+                if not wk_night.empty:
+                    fig_wk.add_trace(
+                        go.Bar(x=wk_night["week_num"], y=wk_night["net_gmv"] / 1e5, name="Night 00–04 IST (₹ L)", marker_color=INDIGO, opacity=0.95)
+                    )
+                fig_wk.update_yaxes(title_text="Net GMV (₹ Lakhs)", tickformat=",.1f")
+                fig_wk.update_layout(barmode="stack")
+            else:
+                if not wk_day.empty:
+                    fig_wk.add_trace(
+                        go.Scatter(x=wk_day["week_num"], y=wk_day["var_cm"] / 1e5, name="Day CM (₹ L)", mode="lines+markers", line=dict(color=AMBER, width=2.6), marker=dict(size=7))
+                    )
+                if not wk_night.empty:
+                    fig_wk.add_trace(
+                        go.Scatter(x=wk_night["week_num"], y=wk_night["net_cm"] / 1e5, name="Night Net CM (₹ L)", mode="lines+markers", line=dict(color=INDIGO, width=2.6), marker=dict(size=7))
+                    )
+                fig_wk.add_hline(y=0, line_dash="dash", line_color=CORAL, line_width=1.2)
+                fig_wk.update_yaxes(title_text="Contribution Margin (₹ Lakhs)", tickformat=",.2f")
 
             if week_range[0] < 9 <= week_range[1]:
                 fig_wk.add_vline(
@@ -441,16 +457,13 @@ def _render_executive_overview(
                 )
 
             fig_wk.update_layout(
-                barmode="stack",
                 legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0),
                 xaxis=dict(title="Week Number", dtick=1),
             )
-            style_fig(fig_wk, height=360, margin=dict(l=16, r=18, t=24, b=66), hovermode="x unified")
-            fig_wk.update_yaxes(title_text="Orders", secondary_y=False, tickformat=",")
-            fig_wk.update_yaxes(title_text="Net GMV (₹ L)", secondary_y=True, tickformat=",.1f")
+            style_fig(fig_wk, height=340, margin=dict(l=16, r=18, t=20, b=66), hovermode="x unified")
             st.plotly_chart(fig_wk, width="stretch")
             st.markdown(
-                '<div class="zo-card-insight">Night delivery added steady incremental volume from Week 9 onward without cannibalising daytime GMV.</div>',
+                '<div class="zo-card-insight">Night delivery (indigo) added steady incremental volume from Week 9 onward without cannibalising daytime GMV (amber).</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1102,6 +1115,30 @@ def _render_unit_economics_and_simulator(
         help=f"Exact 8-week P&L improvement: ₹{pnl_swing:+,.2f}",
     )
 
+    # Dynamic Breakeven Sensitivity callout
+    total_sim_fixed = float(sim_df["Store Fixed Cost (₹)"].sum())
+    total_sim_var_cm = sim_pnl + total_sim_fixed
+    avg_var_cm_per_order = (total_sim_var_cm / sim_orders_total) if sim_orders_total > 0 else 0.0
+    total_sim_stores = int(sim_df["Stores Open"].sum())
+    total_store_nights = total_sim_stores * 56
+    be_orders_per_store_night = (2300.0 / avg_var_cm_per_order) if avg_var_cm_per_order > 0 else float("inf")
+    actual_sim_throughput = (sim_orders_total / total_store_nights) if total_store_nights > 0 else 0.0
+    be_status = (
+        f"above breakeven by <strong>+{actual_sim_throughput - be_orders_per_store_night:.1f} orders/store-night</strong>"
+        if actual_sim_throughput >= be_orders_per_store_night
+        else f"below breakeven by <strong>{actual_sim_throughput - be_orders_per_store_night:.1f} orders/store-night</strong>"
+    )
+    st.markdown(
+        f'<div class="zo-be-callout">'
+        f'<strong>Breakeven Sensitivity (Live):</strong> At current pricing (avg Variable CM '
+        f'<strong>₹{avg_var_cm_per_order:,.2f}/order</strong>) and <strong>{retention_pct}%</strong> retention, '
+        f'each open night store needs <strong>{be_orders_per_store_night:.1f} orders/store-night</strong> to cover '
+        f'₹2,300/night fixed cost. Your simulated portfolio of <strong>{total_sim_stores} stores</strong> averages '
+        f'<strong>{actual_sim_throughput:.1f} orders/store-night</strong> ({be_status}).'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
     s_left, s_right = st.columns([1.05, 1.15])
     with s_left:
         sim_plot_df = sim_df.sort_values("Simulated CM / Order", ascending=False)
@@ -1372,8 +1409,8 @@ def _render_experiment_and_forecast(
                 x=wk_nov["week_num"],
                 y=wk_nov["free_opu"],
                 mode="lines+markers",
-                name="Free Delivery",
-                line=dict(color=TEAL, width=2.5),
+                name="Free Delivery (Night)",
+                line=dict(color=INDIGO, width=2.5),
                 marker=dict(size=7),
             ),
             row=1,
@@ -1385,7 +1422,7 @@ def _render_experiment_and_forecast(
                 y=wk_nov["control_opu"],
                 mode="lines+markers",
                 name="Control (₹25 Fee)",
-                line=dict(color=NAVY, width=2.5),
+                line=dict(color=AMBER, width=2.5),
                 marker=dict(size=7, symbol="square"),
             ),
             row=1,
@@ -1810,29 +1847,51 @@ def main() -> None:
         disabled=filtered_orders.empty,
     )
 
-    # Clean white Stripe/Vercel-style executive header card
+    # Clean Midnight Indigo hero header banner
     render_header(total_orders=len(orders_df))
 
-    # Stateful horizontal segmented navigation
-    if hasattr(st, "segmented_control"):
-        selected_view = st.segmented_control(
-            "Navigation",
-            options=ALL_VIEWS,
-            key="active_view",
-            label_visibility="collapsed",
-        )
-        if not selected_view:
-            selected_view = VIEW_EXEC
+    # Sleek horizontal option_menu navbar (Night Owl Indigo active pill)
+    # Consume one-shot programmatic jump via manual_select so user clicks always stay responsive.
+    pending_idx = st.session_state.pop("pending_nav_index", None)
+    selected_view = option_menu(
+        menu_title=None,
+        options=ALL_VIEWS,
+        icons=ALL_VIEW_ICONS,
+        default_index=0,
+        manual_select=pending_idx,
+        orientation="horizontal",
+        key="main_nav_menu",
+        styles={
+            "container": {
+                "padding": "5px",
+                "background-color": "#FFFFFF",
+                "border": "1px solid #E2E8F0",
+                "border-radius": "12px",
+                "box-shadow": "0 1px 2px rgba(15, 23, 42, 0.04)",
+                "margin-bottom": "0.85rem",
+            },
+            "icon": {"font-size": "15px"},
+            "nav-link": {
+                "font-size": "13.5px",
+                "font-weight": "600",
+                "text-align": "center",
+                "margin": "0 3px",
+                "padding": "8px 14px",
+                "border-radius": "8px",
+                "color": "#475569",
+                "--hover-color": "#EEF2FF",
+            },
+            "nav-link-selected": {
+                "background-color": "#4F46E5",
+                "color": "#FFFFFF",
+                "font-weight": "600",
+            },
+        },
+    )
+    if selected_view:
+        st.session_state["active_view"] = selected_view
     else:
-        selected_view = st.radio(
-            "Navigation",
-            options=ALL_VIEWS,
-            horizontal=True,
-            key="active_view",
-            label_visibility="collapsed",
-        )
-
-    st.markdown("<div style='height: 0.35rem;'></div>", unsafe_allow_html=True)
+        selected_view = st.session_state.get("active_view", VIEW_EXEC)
 
     if selected_view == VIEW_AI:
         _render_ask_the_data(snapshot=snapshot)

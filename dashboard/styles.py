@@ -5,7 +5,7 @@ from __future__ import annotations
 import plotly.graph_objects as go
 import streamlit as st
 
-# Palette tokens
+# Zippto Night Owl Palette Tokens
 CANVAS = "#F8FAFC"
 CARD_BG = "#FFFFFF"
 BORDER = "#E2E8F0"
@@ -13,6 +13,13 @@ GRID = "#F1F5F9"
 INK = "#0F172A"
 INK_MUTED = "#475569"
 INK_SUBTLE = "#64748B"
+
+MIDNIGHT = "#1E1B4B"
+INDIGO = "#4F46E5"      # Night
+AMBER = "#F59E0B"       # Day
+EMERALD = "#10B981"     # Profit / Positive
+ROSE = "#EF4444"        # Loss / Negative
+SKY = "#0284C7"         # Consolidation / Accent
 
 POS_TEXT = "#059669"
 POS_BG = "#ECFDF5"
@@ -120,7 +127,7 @@ def inject_global_css() -> None:
                 color: #0F172A !important;
             }
 
-            /* Allow long button text (Tab 4 starter chips) to wrap cleanly */
+            /* Allow long button text (Tab 4 starter chips) to wrap cleanly + hover lift */
             div.stButton > button {
                 white-space: normal !important;
                 height: auto !important;
@@ -130,11 +137,105 @@ def inject_global_css() -> None:
                 text-align: left !important;
                 justify-content: flex-start !important;
                 border-radius: 9px !important;
+                transition: all 0.2s ease !important;
+            }
+            div.stButton > button:hover {
+                transform: translateY(-2px) !important;
+                box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08) !important;
             }
             div.stButton > button p {
                 white-space: normal !important;
                 font-size: 0.84rem !important;
                 margin: 0 !important;
+            }
+
+            /* Midnight Indigo Header Banner */
+            .zo-header-card {
+                background:
+                    radial-gradient(circle at 88% 20%, rgba(79, 70, 229, 0.42) 0%, rgba(30, 27, 75, 0) 52%),
+                    radial-gradient(circle at 12% 100%, rgba(16, 185, 129, 0.16) 0%, rgba(30, 27, 75, 0) 45%),
+                    #1E1B4B;
+                border: 1px solid #312E81;
+                border-radius: 14px;
+                padding: 20px 24px;
+                box-shadow: 0 8px 24px rgba(30, 27, 75, 0.18);
+                margin-bottom: 0.9rem;
+            }
+            .zo-header-top {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: space-between;
+                gap: 0.75rem;
+                margin-bottom: 0.75rem;
+            }
+            .zo-title {
+                color: #FFFFFF !important;
+                font-size: 1.55rem;
+                font-weight: 700;
+                letter-spacing: -0.02em;
+                margin: 0;
+                line-height: 1.22;
+            }
+            .zo-live-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.42rem;
+                background: rgba(255, 255, 255, 0.12);
+                border: 1px solid rgba(255, 255, 255, 0.22);
+                color: #F8FAFC !important;
+                font-size: 0.76rem;
+                font-weight: 600;
+                padding: 0.32rem 0.72rem;
+                border-radius: 999px;
+                white-space: nowrap;
+            }
+            .zo-live-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 999px;
+                background: #10B981;
+                box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+                display: inline-block;
+            }
+            .zo-verdict-row {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.5rem;
+            }
+            .zo-verdict-prefix {
+                font-size: 0.71rem;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.08em;
+                color: #C7D2FE !important;
+                margin-right: 0.2rem;
+            }
+            .zo-hero-pill {
+                display: inline-flex;
+                align-items: center;
+                padding: 0.28rem 0.72rem;
+                border-radius: 999px;
+                font-size: 0.78rem;
+                font-weight: 600;
+                line-height: 1.2;
+                white-space: nowrap;
+            }
+            .zo-hero-emerald {
+                background: rgba(16, 185, 129, 0.18);
+                color: #6EE7B7 !important;
+                border: 1px solid rgba(16, 185, 129, 0.45);
+            }
+            .zo-hero-amber {
+                background: rgba(245, 158, 11, 0.18);
+                color: #FCD34D !important;
+                border: 1px solid rgba(245, 158, 11, 0.45);
+            }
+            .zo-hero-sky {
+                background: rgba(56, 189, 248, 0.18);
+                color: #7DD3FC !important;
+                border: 1px solid rgba(56, 189, 248, 0.45);
             }
 
             /* Segmented nav polish */
@@ -209,65 +310,6 @@ def inject_global_css() -> None:
                 margin: 10px 0 4px 0;
             }
 
-            /* Header card */
-            .zo-header-card {
-                background: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 12px;
-                padding: 18px 22px;
-                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-                margin-bottom: 1rem;
-            }
-            .zo-header-top {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                justify-content: space-between;
-                gap: 0.75rem;
-                margin-bottom: 0.65rem;
-            }
-            .zo-title {
-                color: #0F172A !important;
-                font-size: 1.5rem;
-                font-weight: 700;
-                letter-spacing: -0.02em;
-                margin: 0;
-                line-height: 1.25;
-            }
-            .zo-live-badge {
-                display: inline-flex;
-                align-items: center;
-                gap: 0.4rem;
-                background: #F1F5F9;
-                border: 1px solid #E2E8F0;
-                color: #334155 !important;
-                font-size: 0.76rem;
-                font-weight: 600;
-                padding: 0.3rem 0.65rem;
-                border-radius: 999px;
-                white-space: nowrap;
-            }
-            .zo-live-dot {
-                width: 7px;
-                height: 7px;
-                border-radius: 999px;
-                background: #059669;
-                display: inline-block;
-            }
-            .zo-verdict-row {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 0.5rem;
-            }
-            .zo-verdict-prefix {
-                font-size: 0.72rem;
-                font-weight: 700;
-                text-transform: uppercase;
-                letter-spacing: 0.06em;
-                color: #64748B !important;
-                margin-right: 0.25rem;
-            }
             .zo-pill {
                 display: inline-flex;
                 align-items: center;
@@ -304,7 +346,7 @@ def inject_global_css() -> None:
                 border: 1px solid #E2E8F0;
             }
 
-            /* Custom HTML KPI card */
+            /* Custom HTML KPI card with smooth hover lift */
             .zo-kpi-card {
                 background: #FFFFFF;
                 border: 1px solid #E2E8F0;
@@ -314,6 +356,28 @@ def inject_global_css() -> None:
                 height: 100%;
                 box-sizing: border-box;
                 margin-bottom: 0.75rem;
+                transition: all 0.2s ease;
+            }
+            .zo-kpi-card:hover {
+                transform: translateY(-2px);
+                box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+                border-color: #CBD5E1;
+            }
+
+            /* Breakeven sensitivity callout */
+            .zo-be-callout {
+                background: linear-gradient(135deg, #EEF2FF 0%, #FFFFFF 75%);
+                border: 1px solid #C7D2FE;
+                border-left: 4px solid #4F46E5;
+                border-radius: 10px;
+                padding: 12px 16px;
+                margin: 0.65rem 0 0.85rem 0;
+                color: #0F172A !important;
+                font-size: 0.9rem;
+                line-height: 1.45;
+            }
+            .zo-be-callout strong {
+                color: #1E1B4B !important;
             }
             .zo-kpi-label {
                 color: #64748B !important;
@@ -371,12 +435,12 @@ def inject_global_css() -> None:
 
 
 def render_header(total_orders: int) -> None:
-    """Render the clean white executive header card with live badge and 3-pill verdict strip."""
+    """Render the Midnight Indigo hero header banner with high-contrast verdict pills."""
     st.markdown(
         f"""
         <div class="zo-header-card">
             <div class="zo-header-top">
-                <h1 class="zo-title">Zippto Night Owl — Executive Analytics</h1>
+                <h1 class="zo-title">Zippto Night Owl &mdash; Executive Analytics</h1>
                 <span class="zo-live-badge">
                     <span class="zo-live-dot"></span>
                     {total_orders:,} Cleaned Orders &middot; 16 Weeks
@@ -384,9 +448,9 @@ def render_header(total_orders: int) -> None:
             </div>
             <div class="zo-verdict-row">
                 <span class="zo-verdict-prefix">Verdict</span>
-                <span class="zo-pill zo-pill-pos">Keep Night Delivery</span>
-                <span class="zo-pill zo-pill-neg">End ₹25 Fee Waiver</span>
-                <span class="zo-pill zo-pill-info">Consolidate Gurugram &amp; Hyderabad to 2 Stores</span>
+                <span class="zo-hero-pill zo-hero-emerald">Keep Night Delivery</span>
+                <span class="zo-hero-pill zo-hero-amber">End ₹25 Fee Waiver</span>
+                <span class="zo-hero-pill zo-hero-sky">Consolidate Tier-2 Stores</span>
             </div>
         </div>
         """,
