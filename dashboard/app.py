@@ -19,13 +19,14 @@ from data_loader import (
     load_store_nights,
     load_user_experiment,
 )
+from styles import inject_global_css, kpi_card, render_header, style_fig
 
-# Executive color palette (consistent with report/figures)
-NAVY = "#1B365D"
-SLATE = "#4A6572"
-TEAL = "#0E7C7B"
-CORAL = "#C84B31"
-AMBER = "#D9822B"
+# Executive color palette (Stripe / Linear / Vercel light-mode harmony)
+NAVY = "#0F172A"
+SLATE = "#64748B"
+TEAL = "#059669"
+CORAL = "#DC2626"
+AMBER = "#D97706"
 MUTED = "#64748B"
 
 LAUNCH_DATE = pd.Timestamp("2026-08-03")
@@ -36,53 +37,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Subtle executive styling
-st.markdown(
-    """
-    <style>
-        .block-container {
-            padding-top: 1.5rem;
-            padding-bottom: 2rem;
-        }
-        .verdict-banner {
-            background: linear-gradient(90deg, #1B365D 0%, #0E7C7B 100%);
-            color: #FFFFFF;
-            padding: 0.9rem 1.25rem;
-            border-radius: 10px;
-            font-size: 1.02rem;
-            font-weight: 600;
-            letter-spacing: 0.01em;
-            margin: 0.4rem 0 1.1rem 0;
-            box-shadow: 0 2px 8px rgba(27, 54, 93, 0.12);
-        }
-        .verdict-label {
-            display: inline-block;
-            background: rgba(255, 255, 255, 0.18);
-            padding: 0.15rem 0.5rem;
-            border-radius: 4px;
-            font-size: 0.72rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-            margin-right: 0.65rem;
-            vertical-align: middle;
-        }
-        .subtle-caption {
-            color: #64748B;
-            font-size: 0.88rem;
-            margin-top: -0.4rem;
-            margin-bottom: 0.8rem;
-        }
-        div[data-testid="stMetric"] {
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 8px;
-            padding: 0.7rem 0.9rem;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+inject_global_css()
 
 
 def _format_inr_indian(value: float) -> str:
@@ -193,363 +148,429 @@ def _render_executive_overview(
     repeat_rate_pct = 100.0 * float((orders_per_customer >= 2).mean()) if len(orders_per_customer) > 0 else 0.0
     on_time_pct = 100.0 * float(filtered_orders["is_on_time"].mean())
 
-    # 1. Dynamic 6-column KPI Strip
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Delivered Orders", f"{n_orders:,}")
-    k2.metric(
-        "Net GMV",
-        _format_inr_indian(net_gmv_total),
-        help=f"Exact Net GMV (after refunds): ₹{net_gmv_total:,.2f}",
-    )
-    k3.metric("AOV (GMV)", f"₹{aov:,.2f}")
-    k4.metric(
-        "Net CM / Order",
-        f"₹{net_cm_per_order:,.2f}",
-        help=(
-            f"Var CM/order: ₹{var_cm_per_order:,.2f} | "
-            f"Applicable night store fixed cost: ₹{applicable_fixed_cost:,.0f} "
-            f"({len(sn_filtered):,} store-nights)"
-        ),
-    )
-    k5.metric("Repeat Rate", f"{repeat_rate_pct:.2f}%")
-    k6.metric("On-Time %", f"{on_time_pct:.2f}%")
+    # 1. Spacious 3x2 Custom HTML KPI Grid (high-contrast, never truncated)
+    night_orders_in_slice = int(filtered_orders["is_night"].sum())
+    night_share_pct = 100.0 * night_orders_in_slice / n_orders if n_orders > 0 else 0.0
+    total_net_cm = total_var_cm - applicable_fixed_cost
+
+    if "00-04 Night" in hour_bands and night_orders_in_slice == n_orders:
+        orders_pill = "100% Night Window"
+        orders_sub = f"{n_orders:,} across {len(sn_filtered):,} store-nights"
+    elif night_orders_in_slice > 0:
+        orders_pill = f"{night_share_pct:.2f}% Night Share"
+        orders_sub = f"{night_orders_in_slice:,} Night Orders"
+    else:
+        orders_pill = "Day / Late-Eve Only"
+        orders_sub = "0 Night Orders in slice"
+
+    cm_tone = "pos" if net_cm_per_order >= 0 else "neg"
+    cm_pill = f"Var CM ₹{var_cm_per_order:+.2f}" if applicable_fixed_cost > 0 else "No night fixed cost"
+    cm_sub = f"Total Net CM {_format_inr_indian(total_net_cm)}"
+
+    r1c1, r1c2, r1c3 = st.columns(3)
+    with r1c1:
+        kpi_card(
+            label="Delivered Orders",
+            value=f"{n_orders:,}",
+            pill_text=orders_pill,
+            pill_tone="info",
+            subtext=orders_sub,
+        )
+    with r1c2:
+        kpi_card(
+            label="Net GMV (After Refunds)",
+            value=_format_inr_indian(net_gmv_total),
+            pill_text="Net of refunds",
+            pill_tone="neu",
+            subtext=f"₹{net_gmv_total:,.0f}",
+        )
+    with r1c3:
+        kpi_card(
+            label="Avg Order Value (AOV)",
+            value=f"₹{aov:,.2f}",
+            pill_text="Gross GMV / order",
+            pill_tone="neu",
+            subtext="Day ₹575.30 vs Night ₹475.08",
+        )
+
+    r2c1, r2c2, r2c3 = st.columns(3)
+    with r2c1:
+        kpi_card(
+            label="Net Contribution Margin / Order",
+            value=f"₹{net_cm_per_order:,.2f}",
+            pill_text=cm_pill,
+            pill_tone=cm_tone,
+            subtext=cm_sub,
+        )
+    with r2c2:
+        kpi_card(
+            label="Repeat Rate (2+ Orders)",
+            value=f"{repeat_rate_pct:.2f}%",
+            pill_text="High retention",
+            pill_tone="pos" if repeat_rate_pct >= 75 else "neu",
+            subtext=f"{len(orders_per_customer):,} unique customers",
+        )
+    with r2c3:
+        kpi_card(
+            label="On-Time Delivery %",
+            value=f"{on_time_pct:.2f}%",
+            pill_text="vs 66.58% Day" if night_orders_in_slice == n_orders else "Delivered ≤ promised",
+            pill_tone="pos" if on_time_pct >= 75 else "warn",
+            subtext="Night 80.31% · Day 66.58%",
+        )
 
     # Note when filtering to a single experiment arm with night fixed costs active
     single_arm = len(exp_groups) == 1
     if single_arm and include_night_fixed and applicable_fixed_cost > 0:
         st.caption(
-            f"Note: You are viewing only **`{exp_groups[0]}`**. Store fixed costs "
+            f"Note: Viewing only **`{exp_groups[0]}`**. Store fixed costs "
             f"(₹{applicable_fixed_cost:,.0f} across {len(sn_filtered):,} store-nights) are shared across both "
-            f"experiment groups, so **Variable CM / Order = ₹{var_cm_per_order:,.2f}** is the cleanest single-arm "
-            f"comparison metric (full-store Net CM / Order = ₹{net_cm_per_order:,.2f})."
+            f"experiment groups — **Variable CM / Order = ₹{var_cm_per_order:,.2f}** is the cleanest single-arm metric."
         )
     elif include_night_fixed and applicable_fixed_cost > 0:
         st.caption(
-            f"Fixed night store cost included: **₹{applicable_fixed_cost:,.0f}** "
+            f"Includes **₹{applicable_fixed_cost:,.0f}** fixed night store cost "
             f"({len(sn_filtered):,} store-nights × ₹2,300/night). Variable CM / Order: **₹{var_cm_per_order:,.2f}**."
         )
 
-    st.divider()
-
-    # 2. Two Interactive Plotly Charts (side by side)
+    # 2. Two Interactive Plotly Charts (side by side, in bordered white cards)
     col_left, col_right = st.columns(2)
 
     with col_left:
-        st.markdown("#### Weekly Orders & Net GMV Trend")
-        wk_day = (
-            filtered_orders[~filtered_orders["is_night"]]
-            .groupby("week_num", as_index=False)
-            .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
-        )
-        wk_night = (
-            filtered_orders[filtered_orders["is_night"]]
-            .groupby("week_num", as_index=False)
-            .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
-        )
-        wk_total = (
-            filtered_orders.groupby("week_num", as_index=False)
-            .agg(net_gmv=("net_gmv", "sum"))
-            .sort_values("week_num")
-        )
+        with st.container(border=True):
+            st.markdown('<div class="zo-card-title">Weekly Orders &amp; Net GMV Trend</div>', unsafe_allow_html=True)
+            wk_day = (
+                filtered_orders[~filtered_orders["is_night"]]
+                .groupby("week_num", as_index=False)
+                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
+            )
+            wk_night = (
+                filtered_orders[filtered_orders["is_night"]]
+                .groupby("week_num", as_index=False)
+                .agg(orders=("order_id", "count"), net_gmv=("net_gmv", "sum"))
+            )
+            wk_total = (
+                filtered_orders.groupby("week_num", as_index=False)
+                .agg(net_gmv=("net_gmv", "sum"))
+                .sort_values("week_num")
+            )
 
-        fig_wk = make_subplots(specs=[[{"secondary_y": True}]])
-        if not wk_day.empty:
+            fig_wk = make_subplots(specs=[[{"secondary_y": True}]])
+            if not wk_day.empty:
+                fig_wk.add_trace(
+                    go.Bar(
+                        x=wk_day["week_num"],
+                        y=wk_day["orders"],
+                        name="Day / Late-Eve Orders",
+                        marker_color=SLATE,
+                        opacity=0.82,
+                    ),
+                    secondary_y=False,
+                )
+            if not wk_night.empty:
+                fig_wk.add_trace(
+                    go.Bar(
+                        x=wk_night["week_num"],
+                        y=wk_night["orders"],
+                        name="Night Orders (00–04 IST)",
+                        marker_color=TEAL,
+                        opacity=0.92,
+                    ),
+                    secondary_y=False,
+                )
             fig_wk.add_trace(
-                go.Bar(
-                    x=wk_day["week_num"],
-                    y=wk_day["orders"],
-                    name="Day / Late-Eve Orders",
-                    marker_color=SLATE,
-                    opacity=0.85,
+                go.Scatter(
+                    x=wk_total["week_num"],
+                    y=wk_total["net_gmv"] / 1e5,
+                    name="Total Net GMV (₹ Lakhs)",
+                    mode="lines+markers",
+                    line=dict(color=AMBER, width=2.4),
+                    marker=dict(size=6),
                 ),
-                secondary_y=False,
-            )
-        if not wk_night.empty:
-            fig_wk.add_trace(
-                go.Bar(
-                    x=wk_night["week_num"],
-                    y=wk_night["orders"],
-                    name="Night Orders (00–03 IST)",
-                    marker_color=TEAL,
-                    opacity=0.9,
-                ),
-                secondary_y=False,
-            )
-        fig_wk.add_trace(
-            go.Scatter(
-                x=wk_total["week_num"],
-                y=wk_total["net_gmv"] / 1e5,
-                name="Total Net GMV (₹ Lakhs)",
-                mode="lines+markers",
-                line=dict(color=AMBER, width=2.5),
-                marker=dict(size=6),
-            ),
-            secondary_y=True,
-        )
-
-        if week_range[0] < 9 <= week_range[1]:
-            fig_wk.add_vline(
-                x=8.5,
-                line_dash="dash",
-                line_color=CORAL,
-                line_width=1.8,
-                annotation_text="Wk 9: Night Launch (28 Sep 2026)",
-                annotation_position="top right",
-                annotation_font=dict(size=10, color=CORAL),
+                secondary_y=True,
             )
 
-        fig_wk.update_layout(
-            barmode="stack",
-            height=380,
-            margin=dict(l=12, r=12, t=24, b=12),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-            xaxis=dict(title="Week Number", dtick=1),
-            hovermode="x unified",
-            template="plotly_white",
-        )
-        fig_wk.update_yaxes(title_text="Orders", secondary_y=False, tickformat=",")
-        fig_wk.update_yaxes(title_text="Net GMV (₹ Lakhs)", secondary_y=True, tickformat=",.1f")
-        st.plotly_chart(fig_wk, width="stretch")
+            if week_range[0] < 9 <= week_range[1]:
+                fig_wk.add_vline(
+                    x=8.5,
+                    line_dash="dash",
+                    line_color=CORAL,
+                    line_width=1.6,
+                    annotation_text="Wk 9: Night Launch",
+                    annotation_position="top right",
+                    annotation_font=dict(size=10, color=CORAL),
+                )
+
+            fig_wk.update_layout(
+                barmode="stack",
+                legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0),
+                xaxis=dict(title="Week Number", dtick=1),
+            )
+            style_fig(fig_wk, height=360, margin=dict(l=16, r=18, t=24, b=66), hovermode="x unified")
+            fig_wk.update_yaxes(title_text="Orders", secondary_y=False, tickformat=",")
+            fig_wk.update_yaxes(title_text="Net GMV (₹ L)", secondary_y=True, tickformat=",.1f")
+            st.plotly_chart(fig_wk, width="stretch")
+            st.markdown(
+                '<div class="zo-card-insight">Night delivery added steady incremental volume from Week 9 onward without cannibalising daytime GMV.</div>',
+                unsafe_allow_html=True,
+            )
 
     with col_right:
-        st.markdown("#### City Performance Comparison")
-        city_ord = (
-            filtered_orders.groupby("city", as_index=False)
-            .agg(
-                orders=("order_id", "count"),
-                net_gmv=("net_gmv", "sum"),
-                var_cm=("var_cm", "sum"),
+        with st.container(border=True):
+            st.markdown('<div class="zo-card-title">City Performance Comparison</div>', unsafe_allow_html=True)
+            city_ord = (
+                filtered_orders.groupby("city", as_index=False)
+                .agg(
+                    orders=("order_id", "count"),
+                    net_gmv=("net_gmv", "sum"),
+                    var_cm=("var_cm", "sum"),
+                )
             )
-        )
-        if include_night_fixed and not sn_filtered.empty:
-            city_fixed = sn_filtered.groupby("city", as_index=False)["fixed_night_cost"].sum()
-            city_ord = city_ord.merge(city_fixed, on="city", how="left")
-            city_ord["fixed_night_cost"] = city_ord["fixed_night_cost"].fillna(0.0)
-        else:
-            city_ord["fixed_night_cost"] = 0.0
+            if include_night_fixed and not sn_filtered.empty:
+                city_fixed = sn_filtered.groupby("city", as_index=False)["fixed_night_cost"].sum()
+                city_ord = city_ord.merge(city_fixed, on="city", how="left")
+                city_ord["fixed_night_cost"] = city_ord["fixed_night_cost"].fillna(0.0)
+            else:
+                city_ord["fixed_night_cost"] = 0.0
 
-        city_ord["net_cm"] = city_ord["var_cm"] - city_ord["fixed_night_cost"]
-        city_ord["net_cm_per_order"] = city_ord["net_cm"] / city_ord["orders"]
-        city_ord = city_ord.sort_values("net_cm_per_order", ascending=True)
+            city_ord["net_cm"] = city_ord["var_cm"] - city_ord["fixed_night_cost"]
+            city_ord["net_cm_per_order"] = city_ord["net_cm"] / city_ord["orders"]
+            city_ord = city_ord.sort_values("net_cm_per_order", ascending=True)
 
-        cm_colors = [TEAL if v >= 0 else CORAL for v in city_ord["net_cm_per_order"]]
+            cm_colors = [TEAL if v >= 0 else CORAL for v in city_ord["net_cm_per_order"]]
 
-        fig_city = make_subplots(
-            rows=1,
-            cols=2,
-            shared_yaxes=True,
-            horizontal_spacing=0.06,
-            subplot_titles=("Net GMV (₹ Lakhs)", "Net CM / Order (₹)"),
-        )
-        fig_city.add_trace(
-            go.Bar(
-                y=city_ord["city"],
-                x=city_ord["net_gmv"] / 1e5,
-                orientation="h",
-                name="Net GMV (₹ L)",
-                marker_color=NAVY,
-                text=[f"₹{v / 1e5:,.1f}L" for v in city_ord["net_gmv"]],
-                textposition="auto",
-                showlegend=False,
-            ),
-            row=1,
-            col=1,
-        )
-        fig_city.add_trace(
-            go.Bar(
-                y=city_ord["city"],
-                x=city_ord["net_cm_per_order"],
-                orientation="h",
-                name="Net CM / Order",
-                marker_color=cm_colors,
-                text=[f"₹{v:+.2f}" for v in city_ord["net_cm_per_order"]],
-                textposition="auto",
-                showlegend=False,
-            ),
-            row=1,
-            col=2,
-        )
-        fig_city.add_vline(x=0, line_color="#334155", line_width=1.1, row=1, col=2)
-        fig_city.update_layout(
-            height=380,
-            margin=dict(l=12, r=12, t=34, b=12),
-            template="plotly_white",
-        )
-        fig_city.update_xaxes(tickformat=",.0f", row=1, col=1)
-        fig_city.update_xaxes(tickprefix="₹", row=1, col=2)
-        st.plotly_chart(fig_city, width="stretch")
-
-    st.divider()
+            fig_city = make_subplots(
+                rows=1,
+                cols=2,
+                shared_yaxes=True,
+                horizontal_spacing=0.10,
+                subplot_titles=("Net GMV (₹ L)", "Net CM / Order (₹)"),
+            )
+            fig_city.add_trace(
+                go.Bar(
+                    y=city_ord["city"],
+                    x=city_ord["net_gmv"] / 1e5,
+                    orientation="h",
+                    name="Net GMV (₹ L)",
+                    marker_color=NAVY,
+                    text=[f"₹{v / 1e5:,.1f}L" for v in city_ord["net_gmv"]],
+                    textposition="auto",
+                    showlegend=False,
+                ),
+                row=1,
+                col=1,
+            )
+            fig_city.add_trace(
+                go.Bar(
+                    y=city_ord["city"],
+                    x=city_ord["net_cm_per_order"],
+                    orientation="h",
+                    name="Net CM / Order",
+                    marker_color=cm_colors,
+                    text=[f"₹{v:+.2f}" for v in city_ord["net_cm_per_order"]],
+                    textposition="auto",
+                    showlegend=False,
+                ),
+                row=1,
+                col=2,
+            )
+            fig_city.add_vline(x=0, line_color="#334155", line_width=1.1, row=1, col=2)
+            style_fig(fig_city, height=360, margin=dict(l=16, r=24, t=48, b=24))
+            fig_city.update_xaxes(tickformat=",.0f", row=1, col=1)
+            fig_city.update_xaxes(tickprefix="₹", row=1, col=2)
+            st.plotly_chart(fig_city, width="stretch")
+            st.markdown(
+                '<div class="zo-card-insight">Bengaluru &amp; Mumbai carry ~2× the throughput of Gurugram &amp; Hyderabad, driving the night margin gap.</div>',
+                unsafe_allow_html=True,
+            )
 
     # 3. City -> Store-Night Drill-Down Section (M5 Requirement)
-    st.markdown("### City → Store-Night Drill-Down")
-    if not cities:
-        st.info("Select at least one city in the sidebar to drill down into night stores.")
-        return
+    with st.container(border=True):
+        st.markdown('<div class="zo-card-title">City &rarr; Store-Night Drill-Down</div>', unsafe_allow_html=True)
+        if not cities:
+            st.info("Select at least one city in the sidebar to drill down into night stores.")
+            return
 
-    selected_city = st.selectbox(
-        "Drill down into a City's Night Stores",
-        options=cities,
-        index=0,
-    )
-
-    sn_city = _filter_store_nights(store_nights_df, [selected_city], week_range)
-    if sn_city.empty:
-        st.info("No night store-nights exist in the selected week range (night delivery launched in Week 9).")
-        return
-
-    # Aggregate night orders in the selected city matching week_range and exp_groups
-    night_ord_city = filtered_orders[
-        (filtered_orders["city"] == selected_city)
-        & (filtered_orders["is_night"])
-        & (filtered_orders["night_enabled"])
-    ].copy()
-
-    store_grid = (
-        sn_city.groupby("store_id", as_index=False)
-        .agg(
-            store_nights=("night_date", "count"),
-            fixed_night_cost=("fixed_night_cost", "sum"),
+        selected_city = st.selectbox(
+            "Drill down into a City's Night Stores",
+            options=cities,
+            index=0,
         )
-        .sort_values("store_id")
-    )
 
-    if not night_ord_city.empty:
-        store_ord = (
-            night_ord_city.groupby("store_id", as_index=False)
+        sn_city = _filter_store_nights(store_nights_df, [selected_city], week_range)
+        if sn_city.empty:
+            st.info("No night store-nights exist in the selected week range (night delivery launched in Week 9).")
+            return
+
+        night_ord_city = filtered_orders[
+            (filtered_orders["city"] == selected_city)
+            & (filtered_orders["is_night"])
+            & (filtered_orders["night_enabled"])
+        ].copy()
+
+        store_grid = (
+            sn_city.groupby("store_id", as_index=False)
             .agg(
-                night_orders=("order_id", "count"),
-                avg_gmv=("gmv", "mean"),
-                total_var_cm=("var_cm", "sum"),
+                store_nights=("night_date", "count"),
+                fixed_night_cost=("fixed_night_cost", "sum"),
             )
-        )
-        store_summary = store_grid.merge(store_ord, on="store_id", how="left")
-    else:
-        store_summary = store_grid.copy()
-        store_summary["night_orders"] = 0
-        store_summary["avg_gmv"] = 0.0
-        store_summary["total_var_cm"] = 0.0
-
-    store_summary["night_orders"] = store_summary["night_orders"].fillna(0).astype(int)
-    store_summary["avg_gmv"] = store_summary["avg_gmv"].fillna(0.0)
-    store_summary["total_var_cm"] = store_summary["total_var_cm"].fillna(0.0)
-    store_summary["avg_orders_per_store_night"] = (
-        store_summary["night_orders"] / store_summary["store_nights"]
-    )
-    store_summary["var_cm_per_order"] = np.where(
-        store_summary["night_orders"] > 0,
-        store_summary["total_var_cm"] / store_summary["night_orders"],
-        0.0,
-    )
-    store_summary["fixed_cost_per_order"] = np.where(
-        store_summary["night_orders"] > 0,
-        store_summary["fixed_night_cost"] / store_summary["night_orders"],
-        0.0,
-    )
-    store_summary["net_cm_per_order"] = np.where(
-        store_summary["night_orders"] > 0,
-        (store_summary["total_var_cm"] - store_summary["fixed_night_cost"]) / store_summary["night_orders"],
-        0.0,
-    )
-    store_summary["total_night_cm"] = store_summary["total_var_cm"] - store_summary["fixed_night_cost"]
-
-    if "00-04 Night" not in hour_bands:
-        st.caption(
-            "Note: `'00-04 Night'` is currently deselected in the sidebar Hour Band filter, "
-            "so night order counts in the drill-down show 0. Re-select `'00-04 Night'` to inspect store throughput."
+            .sort_values("store_id")
         )
 
-    display_df = store_summary[
-        [
-            "store_id",
-            "night_orders",
-            "avg_orders_per_store_night",
-            "avg_gmv",
-            "var_cm_per_order",
-            "fixed_cost_per_order",
-            "net_cm_per_order",
-            "total_night_cm",
-        ]
-    ].rename(
-        columns={
-            "store_id": "Store ID",
-            "night_orders": "Night Orders",
-            "avg_orders_per_store_night": "Avg Orders / Store-Night",
-            "avg_gmv": "Avg GMV",
-            "var_cm_per_order": "Variable CM / Order",
-            "fixed_cost_per_order": "Fixed Store Cost / Order",
-            "net_cm_per_order": "Net CM / Order",
-            "total_night_cm": "Total 8-Week Night CM",
-        }
-    )
-
-    d_left, d_right = st.columns([1.25, 1])
-
-    with d_left:
-        st.dataframe(
-            display_df.style.format(
-                {
-                    "Night Orders": "{:,.0f}",
-                    "Avg Orders / Store-Night": "{:.2f}",
-                    "Avg GMV": "₹{:,.2f}",
-                    "Variable CM / Order": "₹{:,.2f}",
-                    "Fixed Store Cost / Order": "₹{:,.2f}",
-                    "Net CM / Order": "₹{:+,.2f}",
-                    "Total 8-Week Night CM": "₹{:+,.0f}",
-                }
-            ),
-            width="stretch",
-            hide_index=True,
-        )
-
-    with d_right:
-        chart_df = store_summary.sort_values("avg_orders_per_store_night", ascending=True)
-        bar_colors = [
-            TEAL if v >= 47.2 else AMBER if v >= 37.1 else CORAL
-            for v in chart_df["avg_orders_per_store_night"]
-        ]
-        fig_store = go.Figure(
-            go.Bar(
-                y=chart_df["store_id"],
-                x=chart_df["avg_orders_per_store_night"],
-                orientation="h",
-                marker_color=bar_colors,
-                text=[f"{v:.1f}" for v in chart_df["avg_orders_per_store_night"]],
-                textposition="auto",
-                name="Orders / Store-Night",
+        if not night_ord_city.empty:
+            store_ord = (
+                night_ord_city.groupby("store_id", as_index=False)
+                .agg(
+                    night_orders=("order_id", "count"),
+                    avg_gmv=("gmv", "mean"),
+                    total_var_cm=("var_cm", "sum"),
+                )
             )
+            store_summary = store_grid.merge(store_ord, on="store_id", how="left")
+        else:
+            store_summary = store_grid.copy()
+            store_summary["night_orders"] = 0
+            store_summary["avg_gmv"] = 0.0
+            store_summary["total_var_cm"] = 0.0
+
+        store_summary["night_orders"] = store_summary["night_orders"].fillna(0).astype(int)
+        store_summary["avg_gmv"] = store_summary["avg_gmv"].fillna(0.0)
+        store_summary["total_var_cm"] = store_summary["total_var_cm"].fillna(0.0)
+        store_summary["avg_orders_per_store_night"] = (
+            store_summary["night_orders"] / store_summary["store_nights"]
         )
-        fig_store.add_vline(
-            x=37.1,
-            line_dash="dash",
-            line_color=TEAL,
-            line_width=1.8,
-            annotation_text="37.1 (₹25 Fee BE)",
-            annotation_position="top left",
-            annotation_font=dict(size=9.5, color=TEAL),
+        store_summary["var_cm_per_order"] = np.where(
+            store_summary["night_orders"] > 0,
+            store_summary["total_var_cm"] / store_summary["night_orders"],
+            0.0,
         )
-        fig_store.add_vline(
-            x=47.2,
-            line_dash="dot",
-            line_color=CORAL,
-            line_width=1.8,
-            annotation_text="47.2 (Blended BE)",
-            annotation_position="bottom right",
-            annotation_font=dict(size=9.5, color=CORAL),
+        store_summary["fixed_cost_per_order"] = np.where(
+            store_summary["night_orders"] > 0,
+            store_summary["fixed_night_cost"] / store_summary["night_orders"],
+            0.0,
         )
-        max_x = max(55.0, float(chart_df["avg_orders_per_store_night"].max()) * 1.18)
-        fig_store.update_layout(
-            title=dict(
-                text=f"{selected_city}: Avg Orders / Store-Night vs Breakeven",
-                font=dict(size=12, color=NAVY),
-            ),
-            xaxis=dict(title="Orders / Store-Night", range=[0, max_x]),
-            height=290,
-            margin=dict(l=12, r=12, t=42, b=12),
-            template="plotly_white",
-            showlegend=False,
+        store_summary["net_cm_per_order"] = np.where(
+            store_summary["night_orders"] > 0,
+            (store_summary["total_var_cm"] - store_summary["fixed_night_cost"]) / store_summary["night_orders"],
+            0.0,
         )
-        st.plotly_chart(fig_store, width="stretch")
+        store_summary["total_night_cm"] = store_summary["total_var_cm"] - store_summary["fixed_night_cost"]
+
+        if "00-04 Night" not in hour_bands:
+            st.caption(
+                "Note: `'00-04 Night'` is currently deselected in the sidebar Hour Band filter, "
+                "so night order counts in the drill-down show 0. Re-select `'00-04 Night'` to inspect store throughput."
+            )
+
+        display_df = store_summary[
+            [
+                "store_id",
+                "night_orders",
+                "avg_orders_per_store_night",
+                "avg_gmv",
+                "var_cm_per_order",
+                "fixed_cost_per_order",
+                "net_cm_per_order",
+                "total_night_cm",
+            ]
+        ].rename(
+            columns={
+                "store_id": "Store ID",
+                "night_orders": "Night Orders",
+                "avg_orders_per_store_night": "Avg Orders / Store-Night",
+                "avg_gmv": "Avg GMV",
+                "var_cm_per_order": "Variable CM / Order",
+                "fixed_cost_per_order": "Fixed Store Cost / Order",
+                "net_cm_per_order": "Net CM / Order",
+                "total_night_cm": "Total 8-Week Night CM",
+            }
+        )
+
+        d_left, d_right = st.columns([1.25, 1])
+
+        with d_left:
+            st.dataframe(
+                display_df.style.format(
+                    {
+                        "Night Orders": "{:,.0f}",
+                        "Avg Orders / Store-Night": "{:.2f}",
+                        "Avg GMV": "₹{:,.2f}",
+                        "Variable CM / Order": "₹{:,.2f}",
+                        "Fixed Store Cost / Order": "₹{:,.2f}",
+                        "Net CM / Order": "₹{:+,.2f}",
+                        "Total 8-Week Night CM": "₹{:+,.0f}",
+                    }
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+
+        with d_right:
+            chart_df = store_summary.sort_values("avg_orders_per_store_night", ascending=True)
+            bar_colors = [
+                TEAL if v >= 47.2 else AMBER if v >= 37.1 else CORAL
+                for v in chart_df["avg_orders_per_store_night"]
+            ]
+            fig_store = go.Figure(
+                go.Bar(
+                    y=chart_df["store_id"],
+                    x=chart_df["avg_orders_per_store_night"],
+                    orientation="h",
+                    marker_color=bar_colors,
+                    text=[f"{v:.1f}" for v in chart_df["avg_orders_per_store_night"]],
+                    textposition="auto",
+                    name="Orders / Store-Night",
+                )
+            )
+            fig_store.add_vline(
+                x=37.1,
+                line_dash="dash",
+                line_color=TEAL,
+                line_width=1.7,
+            )
+            fig_store.add_annotation(
+                x=37.1,
+                y=1.05,
+                yref="paper",
+                text="37.1 BE (₹25)",
+                showarrow=False,
+                xanchor="right",
+                xshift=-4,
+                font=dict(size=9.5, color=TEAL),
+            )
+            fig_store.add_vline(
+                x=47.2,
+                line_dash="dot",
+                line_color=CORAL,
+                line_width=1.7,
+            )
+            fig_store.add_annotation(
+                x=47.2,
+                y=1.05,
+                yref="paper",
+                text="47.2 BE (Blend)",
+                showarrow=False,
+                xanchor="left",
+                xshift=4,
+                font=dict(size=9.5, color=CORAL),
+            )
+            max_x = max(62.0, float(chart_df["avg_orders_per_store_night"].max()) * 1.28)
+            fig_store.update_layout(
+                title=dict(
+                    text=f"{selected_city}: Orders / Store-Night",
+                    font=dict(size=12, color=NAVY),
+                    x=0.0,
+                ),
+                xaxis=dict(title="Orders / Store-Night", range=[0, max_x]),
+                showlegend=False,
+            )
+            style_fig(fig_store, height=285, margin=dict(l=16, r=28, t=58, b=20))
+            st.plotly_chart(fig_store, width="stretch")
+
+        st.markdown(
+            '<div class="zo-card-insight">Target threshold: ≥37.1 orders/store-night at ₹25 fee (≥47.2 blended) to cover ₹2,300 fixed night store cost.</div>',
+            unsafe_allow_html=True,
+        )
 
 
 def _apply_cfo_preset() -> None:
@@ -696,34 +717,34 @@ def _render_unit_economics_and_simulator(
             columns={
                 "city": "City",
                 "orders": "Orders",
-                "orders_per_store_night": "Orders / Store-Night",
-                "avg_gmv": "Avg GMV",
-                "avg_discount": "Avg Discount",
-                "avg_delivery_fee": "Avg Delivery Fee",
-                "net_revenue": "Net Revenue",
-                "rider_cost": "Rider Cost",
-                "packaging_cost": "Packaging (₹7)",
-                "var_cm": "Variable CM",
-                "store_cost_per_order": "Night Store Fixed / Order",
-                "cm_per_order": "Net CM / Order",
-                "total_night_cm": "Total Night CM (₹)",
+                "orders_per_store_night": "Ord/Night",
+                "avg_gmv": "AOV",
+                "avg_discount": "Disc.",
+                "avg_delivery_fee": "Del. Fee",
+                "net_revenue": "Net Rev",
+                "rider_cost": "Rider",
+                "packaging_cost": "Pack.",
+                "var_cm": "Var CM",
+                "store_cost_per_order": "Fixed/Ord",
+                "cm_per_order": "Net CM/Ord",
+                "total_night_cm": "Total CM (₹)",
             }
         )
         st.dataframe(
             city_ue_disp.style.format(
                 {
                     "Orders": "{:,.0f}",
-                    "Orders / Store-Night": "{:.2f}",
-                    "Avg GMV": "₹{:,.2f}",
-                    "Avg Discount": "₹{:,.2f}",
-                    "Avg Delivery Fee": "₹{:,.2f}",
-                    "Net Revenue": "₹{:,.2f}",
-                    "Rider Cost": "₹{:,.2f}",
-                    "Packaging (₹7)": "₹{:,.2f}",
-                    "Variable CM": "₹{:+,.2f}",
-                    "Night Store Fixed / Order": "₹{:,.2f}",
-                    "Net CM / Order": "₹{:+,.2f}",
-                    "Total Night CM (₹)": "₹{:+,.0f}",
+                    "Ord/Night": "{:.1f}",
+                    "AOV": "₹{:,.0f}",
+                    "Disc.": "₹{:,.1f}",
+                    "Del. Fee": "₹{:,.1f}",
+                    "Net Rev": "₹{:,.1f}",
+                    "Rider": "₹{:,.0f}",
+                    "Pack.": "₹{:,.0f}",
+                    "Var CM": "₹{:+.1f}",
+                    "Fixed/Ord": "₹{:,.1f}",
+                    "Net CM/Ord": "₹{:+.2f}",
+                    "Total CM (₹)": "₹{:+,.0f}",
                 }
             ),
             width="stretch",
@@ -792,11 +813,9 @@ def _render_unit_economics_and_simulator(
         fig.update_layout(
             title=dict(text=title, font=dict(size=13, color=NAVY)),
             yaxis=dict(title="INR per Order (₹)"),
-            height=400,
-            margin=dict(l=12, r=12, t=44, b=16),
-            template="plotly_white",
             showlegend=False,
         )
+        style_fig(fig, height=400, margin=dict(l=16, r=16, t=48, b=20))
         return fig
 
     if wf_mode == "All Selected Cities (Night vs Day)":
@@ -944,7 +963,7 @@ def _render_unit_economics_and_simulator(
         help=f"Exact 8-week P&L improvement: ₹{pnl_swing:+,.2f}",
     )
 
-    s_left, s_right = st.columns([1.2, 1.0])
+    s_left, s_right = st.columns([1.05, 1.15])
     with s_left:
         sim_plot_df = sim_df.sort_values("Simulated CM / Order", ascending=False)
         fig_sim = go.Figure()
@@ -981,13 +1000,11 @@ def _render_unit_economics_and_simulator(
         y_max = max(40.0, float(sim_plot_df[["Actual CM / Order", "Simulated CM / Order"]].max().max()) + 12.0)
         fig_sim.update_layout(
             barmode="group",
-            title=dict(text="Actual Blended vs Simulated Night CM / Order", font=dict(size=12.5, color=NAVY)),
+            title=dict(text="Actual Blended vs Simulated CM / Order", font=dict(size=12.5, color=NAVY)),
             yaxis=dict(title="Night CM / Order (₹)", range=[y_min, y_max]),
-            height=350,
-            margin=dict(l=12, r=12, t=42, b=12),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-            template="plotly_white",
+            legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="left", x=0),
         )
+        style_fig(fig_sim, height=370, margin=dict(l=16, r=16, t=44, b=64))
         st.plotly_chart(fig_sim, width="stretch")
 
     with s_right:
@@ -1002,13 +1019,21 @@ def _render_unit_economics_and_simulator(
                     "Simulated CM / Order",
                     "Simulated 8-Wk P&L (₹)",
                 ]
-            ].style.format(
+            ].rename(
+                columns={
+                    "Stores Open": "Stores",
+                    "Simulated Orders": "Sim Orders",
+                    "Store Fixed Cost (₹)": "Fixed Cost",
+                    "Simulated CM / Order": "CM / Ord",
+                    "Simulated 8-Wk P&L (₹)": "8-Wk P&L",
+                }
+            ).style.format(
                 {
-                    "Stores Open": "{:.0f}",
-                    "Simulated Orders": "{:,.0f}",
-                    "Store Fixed Cost (₹)": "₹{:,.0f}",
-                    "Simulated CM / Order": "₹{:+,.2f}",
-                    "Simulated 8-Wk P&L (₹)": "₹{:+,.0f}",
+                    "Stores": "{:.0f}",
+                    "Sim Orders": "{:,.0f}",
+                    "Fixed Cost": "₹{:,.0f}",
+                    "CM / Ord": "₹{:+.2f}",
+                    "8-Wk P&L": "₹{:+,.0f}",
                 }
             ),
             width="stretch",
@@ -1157,10 +1182,8 @@ def _render_experiment_and_forecast(
         title=dict(text="Treatment Effect (% Lift) with 95% Confidence Intervals", font=dict(size=12.5, color=NAVY)),
         xaxis=dict(title="% Lift (Free Delivery vs Control)", ticksuffix="%"),
         yaxis=dict(title=""),
-        height=360,
-        margin=dict(l=12, r=18, t=42, b=16),
-        template="plotly_white",
     )
+    style_fig(fig_forest, height=360, margin=dict(l=16, r=24, t=44, b=18))
     st.plotly_chart(fig_forest, width="stretch")
 
     st.divider()
@@ -1260,17 +1283,17 @@ def _render_experiment_and_forecast(
                 text=note_text,
                 showarrow=True,
                 arrowhead=2,
-                ax=-135,
-                ay=-52,
+                ax=-85,
+                ay=-95,
                 font=dict(size=10, color=CORAL),
-                bgcolor="rgba(255,255,255,0.92)",
+                bgcolor="rgba(255,255,255,0.96)",
                 bordercolor=CORAL,
                 borderwidth=1,
                 borderpad=4,
             )
 
         y2_min = min(-8.0, float(wk_nov["lift_pct"].min()) - 6.0)
-        y2_max = max(44.0, float(wk_nov["lift_pct"].max()) + 10.0)
+        y2_max = max(50.0, float(wk_nov["lift_pct"].max()) + 14.0)
         fig_nov.update_yaxes(title_text="Orders / User", row=1, col=1)
         fig_nov.update_yaxes(title_text="Lift (%)", ticksuffix="%", range=[y2_min, y2_max], row=2, col=1)
         fig_nov.update_xaxes(
@@ -1282,11 +1305,9 @@ def _render_experiment_and_forecast(
             col=1,
         )
         fig_nov.update_layout(
-            height=500,
-            margin=dict(l=12, r=18, t=42, b=16),
             legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0),
-            template="plotly_white",
         )
+        style_fig(fig_nov, height=500, margin=dict(l=16, r=24, t=46, b=18), hovermode="x unified")
         st.plotly_chart(fig_nov, width="stretch")
 
     st.divider()
@@ -1302,14 +1323,14 @@ def _render_experiment_and_forecast(
 
         h1, h2 = st.columns(2)
         h1.metric(
-            "Causal RCT (Day Orders/User)",
+            "Causal RCT Halo",
             f"{rct['pct_lift']:+.2f}%",
             delta=f"p = {rct['p_value']:.3f} (NS)",
             delta_color="off",
             help=f"Free: {rct['mean_treat']:.4f} vs Control: {rct['mean_control']:.4f} (diff {rct['diff']:+.4f})",
         )
         h2.metric(
-            "Observational DiD (Δ Day Orders)",
+            "Obs. DiD (Δ Day Ord)",
             f"{did['did_delta']:+.3f}",
             delta=f"p = {did['p_value']:.3f} (NS)",
             delta_color="off",
@@ -1350,14 +1371,19 @@ def _render_experiment_and_forecast(
                 textposition="bottom center",
             )
         )
+        did_vals = [
+            float(adopters["pre_orders"].mean()),
+            float(adopters["post_day_orders"].mean()),
+            float(non_adopters["pre_orders"].mean()),
+            float(non_adopters["post_day_orders"].mean()),
+        ]
+        did_pad = (max(did_vals) - min(did_vals)) * 0.35 + 0.08
         fig_did.update_layout(
             title=dict(text="Obs. Diff-in-Diff: Daytime Orders / User", font=dict(size=12, color=NAVY)),
-            yaxis=dict(title="Avg Day Orders / User"),
-            height=300,
-            margin=dict(l=12, r=12, t=40, b=12),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-            template="plotly_white",
+            yaxis=dict(title="Avg Day Orders / User", range=[min(did_vals) - did_pad, max(did_vals) + did_pad]),
+            legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="left", x=0),
         )
+        style_fig(fig_did, height=325, margin=dict(l=16, r=16, t=42, b=64))
         st.plotly_chart(fig_did, width="stretch")
         st.caption(
             "**Takeaway:** No causal daytime habit lift — night delivery cannot be subsidised on daytime payback."
@@ -1426,16 +1452,14 @@ def _render_experiment_and_forecast(
         fig_fc.add_vline(x=16.5, line_dash="dash", line_color="#94A3B8", line_width=1.2)
         fig_fc.update_layout(
             title=dict(
-                text=f"Steady-State Night Orders Forecast (Slope {fc_data['slope_orders_per_week']:+.1f}/wk, R²={fc_data['r_squared']:.3f})",
+                text=f"Night Demand Forecast ({fc_data['slope_orders_per_week']:+.1f}/wk, R²={fc_data['r_squared']:.3f})",
                 font=dict(size=12, color=NAVY),
             ),
             xaxis=dict(title="Week Number", dtick=1, tickvals=list(range(9, 21)), ticktext=[f"W{w}" for w in range(9, 21)]),
             yaxis=dict(title="Weekly Night Orders", tickformat=","),
-            height=300,
-            margin=dict(l=12, r=12, t=40, b=12),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-            template="plotly_white",
+            legend=dict(orientation="h", yanchor="top", y=-0.24, xanchor="left", x=0),
         )
+        style_fig(fig_fc, height=345, margin=dict(l=16, r=16, t=42, b=82), hovermode="x unified")
         st.plotly_chart(fig_fc, width="stretch")
 
         fc_disp = fc.rename(
@@ -1500,7 +1524,7 @@ def _render_ask_the_data(snapshot: dict) -> None:
                 if msg.get("model"):
                     st.caption(f"Model: `{msg['model']}`")
                 with st.expander("View Executed DuckDB SQL & Result Table"):
-                    st.code(msg["sql"], language="sql")
+                    st.code(msg["sql"], language="sql", wrap_lines=True)
                     if msg.get("df") is not None and not msg["df"].empty:
                         st.dataframe(msg["df"], width="stretch", hide_index=True)
                     else:
@@ -1520,7 +1544,7 @@ def _render_ask_the_data(snapshot: dict) -> None:
             st.markdown(result["answer"])
             st.caption(f"Model: `{result['model']}`")
             with st.expander("View Executed DuckDB SQL & Result Table"):
-                st.code(result["sql"], language="sql")
+                st.code(result["sql"], language="sql", wrap_lines=True)
                 if result["df"] is not None and not result["df"].empty:
                     st.dataframe(result["df"], width="stretch", hide_index=True)
                 else:
@@ -1554,22 +1578,8 @@ def main() -> None:
         since_launch_only=since_launch_only,
     )
 
-    # Header & Verdict Banner
-    st.title("Zippto Night Owl Analytics")
-    st.markdown(
-        '<div class="subtle-caption">'
-        "Post-launch performance review · 28 Sep–22 Nov 2026 (Weeks 9–16) · "
-        f"{len(orders_df):,} cleaned delivered orders across 16 weeks"
-        "</div>",
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<div class="verdict-banner">'
-        '<span class="verdict-label">Recommendation</span>'
-        "Keep Night Delivery · End ₹25 Fee Waiver · Consolidate Gurugram &amp; Hyderabad to 2 Night Stores"
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    # Clean white Stripe/Vercel-style executive header card
+    render_header(total_orders=len(orders_df))
 
     tab_exec, tab_econ, tab_exp, tab_ask = st.tabs(
         [
