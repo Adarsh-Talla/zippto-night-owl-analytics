@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,23 +13,40 @@ import streamlit as st
 from plotly.subplots import make_subplots
 from streamlit_option_menu import option_menu
 
-from chat_helper import answer_question
-from data_loader import (
-    ALL_CITIES,
-    ALL_EXP_GROUPS,
-    ALL_HOUR_BANDS,
-    get_city_summary,
-    get_exec_kpis,
-    get_filtered_csv_bytes,
-    get_novelty_decay_by_cities,
-    get_store_drilldown,
-    get_unit_economics_tables,
-    get_weekly_trends,
-    load_metrics_snapshot,
-    load_orders,
-    load_user_experiment,
-)
-from styles import inject_global_css, kpi_card, render_header, style_fig
+# Ensure dashboard/ is importable and recover cleanly from stale Streamlit Cloud sys.modules cache
+_DASH_DIR = str(Path(__file__).resolve().parent)
+if _DASH_DIR not in sys.path:
+    sys.path.insert(0, _DASH_DIR)
+
+import chat_helper as _chat_helper
+import data_loader as _data_loader
+import styles as _styles
+
+if not hasattr(_data_loader, "get_exec_kpis"):
+    _data_loader = importlib.reload(_data_loader)
+if not hasattr(_styles, "inject_global_css"):
+    _styles = importlib.reload(_styles)
+if not hasattr(_chat_helper, "_get_duckdb_conn"):
+    _chat_helper = importlib.reload(_chat_helper)
+
+answer_question = _chat_helper.answer_question
+ALL_CITIES = _data_loader.ALL_CITIES
+ALL_EXP_GROUPS = _data_loader.ALL_EXP_GROUPS
+ALL_HOUR_BANDS = _data_loader.ALL_HOUR_BANDS
+get_city_summary = _data_loader.get_city_summary
+get_exec_kpis = _data_loader.get_exec_kpis
+get_filtered_csv_bytes = _data_loader.get_filtered_csv_bytes
+get_novelty_decay_by_cities = _data_loader.get_novelty_decay_by_cities
+get_store_drilldown = _data_loader.get_store_drilldown
+get_unit_economics_tables = _data_loader.get_unit_economics_tables
+get_weekly_trends = _data_loader.get_weekly_trends
+load_metrics_snapshot = _data_loader.load_metrics_snapshot
+load_orders = _data_loader.load_orders
+load_user_experiment = _data_loader.load_user_experiment
+inject_global_css = _styles.inject_global_css
+kpi_card = _styles.kpi_card
+render_header = _styles.render_header
+style_fig = _styles.style_fig
 
 # Zippto Night Owl cohesive chart palette
 NAVY = "#1E1B4B"       # Midnight Indigo
