@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from chat_helper import STARTER_QUESTIONS, answer_question
+from chat_helper import answer_question
 from data_loader import (
     ALL_CITIES,
     ALL_EXP_GROUPS,
@@ -30,6 +30,32 @@ AMBER = "#D97706"
 MUTED = "#64748B"
 
 LAUNCH_DATE = pd.Timestamp("2026-08-03")
+
+VIEW_AI = "✨ Ask AI Analyst"
+VIEW_EXEC = "📊 Executive Overview"
+VIEW_ECON = "💰 Unit Economics & Simulator"
+VIEW_EXP = "🧪 Experiment & Forecast"
+ALL_VIEWS = [VIEW_AI, VIEW_EXEC, VIEW_ECON, VIEW_EXP]
+
+SPOTLIGHT_CHIPS = [
+    ("Why does Hyderabad lose −₹52/order?", "Which city has the worst night contribution margin per order and why?"),
+    ("Did free delivery lift daytime orders?", "Did night delivery create a daytime ordering halo?"),
+    ("Show Week 9 vs Week 16 lift", "How did the free-delivery lift change from Week 9 to Week 16?"),
+]
+
+GROUPED_PROMPTS = [
+    ("Unit Economics", [
+        "Which city has the worst night contribution margin per order and why?",
+        "What is the night repeat rate and refund rate by city since launch?",
+    ]),
+    ("Experiment", [
+        "How did the free-delivery lift change from Week 9 to Week 16?",
+        "Did night delivery create a daytime ordering halo?",
+    ]),
+    ("Ops", [
+        "How many orders per store-night does each city average, and which stores are below breakeven?",
+    ]),
+]
 
 st.set_page_config(
     page_title="Zippto Night Owl Analytics",
@@ -67,25 +93,83 @@ def _filter_store_nights(
     return sn[sn["city"].isin(cities) & sn["week_num"].between(w_lo, w_hi, inclusive="both")].copy()
 
 
-def _render_sidebar() -> tuple[list[str], list[str], tuple[int, int], list[str], bool]:
+def _preset_since_launch() -> None:
+    st.session_state["flt_cities"] = list(ALL_CITIES)
+    st.session_state["flt_hour_bands"] = list(ALL_HOUR_BANDS)
+    st.session_state["flt_since_launch"] = True
+    st.session_state["flt_weeks"] = (9, 16)
+    st.session_state["flt_exp_groups"] = list(ALL_EXP_GROUPS)
+
+
+def _preset_night_only() -> None:
+    st.session_state["flt_cities"] = list(ALL_CITIES)
+    st.session_state["flt_hour_bands"] = ["00-04 Night"]
+    st.session_state["flt_since_launch"] = True
+    st.session_state["flt_weeks"] = (9, 16)
+    st.session_state["flt_exp_groups"] = list(ALL_EXP_GROUPS)
+
+
+def _preset_all_16_weeks() -> None:
+    st.session_state["flt_cities"] = list(ALL_CITIES)
+    st.session_state["flt_hour_bands"] = list(ALL_HOUR_BANDS)
+    st.session_state["flt_since_launch"] = False
+    st.session_state["flt_weeks"] = (1, 16)
+    st.session_state["flt_exp_groups"] = list(ALL_EXP_GROUPS)
+
+
+def _go_to_ai() -> None:
+    st.session_state["active_view"] = VIEW_AI
+
+
+def _launch_ai_question(prompt: str) -> None:
+    st.session_state["active_view"] = VIEW_AI
+    st.session_state["pending_ai_prompt"] = prompt
+
+
+def _clear_chat() -> None:
+    st.session_state["messages"] = []
+    st.session_state["pending_ai_prompt"] = None
+
+
+def _init_filter_state() -> None:
+    st.session_state.setdefault("flt_cities", list(ALL_CITIES))
+    st.session_state.setdefault("flt_hour_bands", list(ALL_HOUR_BANDS))
+    st.session_state.setdefault("flt_since_launch", True)
+    st.session_state.setdefault("flt_weeks", (9, 16))
+    st.session_state.setdefault("flt_exp_groups", list(ALL_EXP_GROUPS))
+    st.session_state.setdefault("active_view", VIEW_EXEC)
+    st.session_state.setdefault("messages", [])
+    st.session_state.setdefault("pending_ai_prompt", None)
+
+
+def _render_sidebar(snapshot: dict) -> tuple[list[str], list[str], tuple[int, int], list[str], bool]:
+    st.sidebar.markdown("### Quick Presets")
+    p1, p2 = st.sidebar.columns(2)
+    with p1:
+        st.button("Since Launch", on_click=_preset_since_launch, width="stretch", help="Weeks 9–16, all cities & bands")
+    with p2:
+        st.button("Night Owl Only", on_click=_preset_night_only, width="stretch", help="00–04 Night, Weeks 9–16")
+    st.sidebar.button("All 16 Weeks", on_click=_preset_all_16_weeks, width="stretch", help="Pre + post launch (Weeks 1–16)")
+
+    st.sidebar.divider()
     st.sidebar.markdown("### Global Filters")
-    st.sidebar.caption("Applies dynamically across all dashboard tabs.")
+    st.sidebar.caption("Applies dynamically across all views.")
 
     cities = st.sidebar.multiselect(
         "City",
         options=list(ALL_CITIES),
-        default=list(ALL_CITIES),
+        key="flt_cities",
     )
 
     hour_bands = st.sidebar.multiselect(
         "Hour Band (IST)",
         options=list(ALL_HOUR_BANDS),
-        default=list(ALL_HOUR_BANDS),
+        key="flt_hour_bands",
     )
 
     since_launch_only = st.sidebar.toggle(
         "Since Launch Only (W9–16)",
-        value=True,
+        key="flt_since_launch",
         help="Restrict orders to post-launch period (28 Sep–22 Nov 2026).",
     )
 
@@ -104,20 +188,31 @@ def _render_sidebar() -> tuple[list[str], list[str], tuple[int, int], list[str],
             "Week Range",
             min_value=1,
             max_value=16,
-            value=(9, 16),
+            key="flt_weeks",
         )
 
     exp_groups = st.sidebar.multiselect(
         "Experiment Group",
         options=list(ALL_EXP_GROUPS),
-        default=list(ALL_EXP_GROUPS),
+        key="flt_exp_groups",
     )
 
     st.sidebar.divider()
-    st.sidebar.caption(
-        "Data source: `data/processed/` (Snappy Parquet & JSON snapshot). "
-        "Zero runtime dependency on `data/raw/`."
-    )
+    audit = snapshot["m1_audit"]
+    with st.sidebar.expander("Methodology & Data Audit"):
+        st.markdown(
+            f"- **Raw rows:** `{audit['raw_rows']:,}`\n"
+            f"- **UTC → IST fixed:** `{audit['utc_raw_rows']:,}`\n"
+            f"- **City variants fixed:** `{audit['city_spelling_fixes']:,}` (`13 → 4`)\n"
+            f"- **Duplicates removed:** `{audit['duplicate_rows_removed']:,}` "
+            f"(`{audit['exact_full_row_duplicates_removed']:,}` exact + "
+            f"`{audit['cross_system_duplicates_removed']:,}` cross-sys)\n"
+            f"- **Test orders removed:** `{audit['test_orders_removed']:,}`\n"
+            f"- **Refunds linked:** `{audit['refunds_linked']:,} / {audit['unique_refunds']:,}`\n"
+            f"- **Cleaned delivered:** **`{audit['final_cleaned_delivered_rows']:,}`**"
+        )
+        st.caption("Source: `data/processed/` (Snappy Parquet & JSON snapshot). Zero runtime dependency on `data/raw/`.")
+
     return cities, hour_bands, effective_weeks, exp_groups, since_launch_only
 
 
@@ -147,6 +242,50 @@ def _render_executive_overview(
     orders_per_customer = filtered_orders.groupby("customer_id")["order_id"].count()
     repeat_rate_pct = 100.0 * float((orders_per_customer >= 2).mean()) if len(orders_per_customer) > 0 else 0.0
     on_time_pct = 100.0 * float(filtered_orders["is_on_time"].mean())
+
+    # Hero "Ask AI Analyst" Spotlight Card
+    with st.container(border=True):
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#EFF6FF 0%,#FFFFFF 80%);'
+            'border-left:4px solid #2563EB;border-radius:8px;padding:12px 16px;margin:-4px -4px 10px -4px;">'
+            '<div class="zo-ai-badge">LIVE AI DATA ANALYST &middot; DuckDB + Open-Weight LLM</div>'
+            '<div class="zo-ai-prompt">Ask any business question — generates &amp; executes verified SQL in real time.</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        sc_c1, sc_c2, sc_c3, sc_btn = st.columns([1.2, 1.2, 1.05, 0.95])
+        with sc_c1:
+            st.button(
+                SPOTLIGHT_CHIPS[0][0],
+                key="spotlight_chip_0",
+                on_click=_launch_ai_question,
+                args=(SPOTLIGHT_CHIPS[0][1],),
+                width="stretch",
+            )
+        with sc_c2:
+            st.button(
+                SPOTLIGHT_CHIPS[1][0],
+                key="spotlight_chip_1",
+                on_click=_launch_ai_question,
+                args=(SPOTLIGHT_CHIPS[1][1],),
+                width="stretch",
+            )
+        with sc_c3:
+            st.button(
+                SPOTLIGHT_CHIPS[2][0],
+                key="spotlight_chip_2",
+                on_click=_launch_ai_question,
+                args=(SPOTLIGHT_CHIPS[2][1],),
+                width="stretch",
+            )
+        with sc_btn:
+            st.button(
+                "✨ Open AI Analyst →",
+                key="spotlight_open_ai",
+                type="primary",
+                on_click=_go_to_ai,
+                width="stretch",
+            )
 
     # 1. Spacious 3x2 Custom HTML KPI Grid (high-contrast, never truncated)
     night_orders_in_slice = int(filtered_orders["is_night"].sum())
@@ -1484,90 +1623,173 @@ def _render_experiment_and_forecast(
         )
 
 
+def _try_auto_chart(df: pd.DataFrame) -> go.Figure | None:
+    """Auto-render a clean inline Plotly chart for 2+ row categorical/time-series SQL results."""
+    if df is None or len(df) < 2 or len(df.columns) < 2:
+        return None
+
+    x_col = df.columns[0]
+    num_cols = [c for c in df.columns[1:] if pd.api.types.is_numeric_dtype(df[c])]
+    if not num_cols:
+        return None
+
+    y_col = num_cols[-1] if any(k in num_cols[-1].lower() for k in ("cm", "lift", "pct", "rate", "orders", "aov", "gmv")) else num_cols[0]
+    x_lower = x_col.lower()
+    is_time = any(k in x_lower for k in ("week", "date", "day", "hour"))
+
+    fig = go.Figure()
+    if is_time:
+        fig.add_trace(
+            go.Scatter(
+                x=df[x_col],
+                y=df[y_col],
+                mode="lines+markers",
+                line=dict(color=TEAL, width=2.4),
+                marker=dict(size=7),
+                name=y_col,
+            )
+        )
+    else:
+        colors = [TEAL if float(v) >= 0 else CORAL for v in df[y_col].fillna(0)]
+        fig.add_trace(
+            go.Bar(
+                x=df[x_col].astype(str),
+                y=df[y_col],
+                marker_color=colors,
+                text=[f"{float(v):,.2f}" if abs(float(v)) < 1000 else f"{float(v):,.0f}" for v in df[y_col].fillna(0)],
+                textposition="outside",
+                name=y_col,
+            )
+        )
+    fig.update_layout(
+        title=dict(text=f"{y_col} by {x_col}", font=dict(size=12, color=NAVY)),
+        xaxis=dict(title=x_col),
+        yaxis=dict(title=y_col),
+        showlegend=False,
+    )
+    return style_fig(fig, height=270, margin=dict(l=16, r=16, t=42, b=20))
+
+
 def _render_ask_the_data(snapshot: dict) -> None:
     st.markdown(
-        "### Ask the Data "
-        "<span style='background:#E0F2FE;color:#0369A1;padding:0.18rem 0.55rem;"
-        "border-radius:999px;font-size:0.75rem;font-weight:600;margin-left:0.5rem;vertical-align:middle;'>"
-        "Powered by Open-Weight <code>openai/gpt-oss-120b</code> (Groq) + DuckDB"
+        "### ✨ Ask AI Analyst "
+        "<span style='background:#DBEAFE;color:#1D4ED8;padding:0.2rem 0.6rem;"
+        "border-radius:999px;font-size:0.74rem;font-weight:700;margin-left:0.5rem;vertical-align:middle;'>"
+        "Open-Weight <code>openai/gpt-oss-120b</code> (Groq) &middot; Read-Only DuckDB"
         "</span>",
         unsafe_allow_html=True,
     )
     st.caption(
-        "Ask natural-language questions against the cleaned DuckDB views "
-        "(`cleaned_orders`, `store_nights_grid`, `user_experiment`). "
-        "Every answer shows the exact executed read-only SQL and result table."
+        "Generates and executes verified, read-only DuckDB SQL over the cleaned dataset. "
+        "Every answer includes an auto-chart (when applicable), formatted table, and auditable SQL."
     )
 
-    if "messages" not in st.session_state:
-        st.session_state["messages"] = []
+    main_col, side_col = st.columns([3, 1], gap="medium")
 
-    # 5 one-click starter question chips
-    st.markdown("**Quick Starter Questions:**")
-    c_row1 = st.columns(3)
-    c_row2 = st.columns(2)
-    chip_cols = list(c_row1) + list(c_row2)
+    with side_col:
+        with st.container(border=True):
+            st.markdown('<div class="zo-card-title">Verified Schema &amp; Prompts</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="zo-schema-item">'
+                '<div class="zo-schema-name">cleaned_orders</div>'
+                '<div class="zo-schema-desc">316,981 rows · W1–W16 delivered, IST, deduped</div>'
+                '</div>'
+                '<div class="zo-schema-item">'
+                '<div class="zo-schema-name">store_nights_grid</div>'
+                '<div class="zo-schema-desc">896 store-nights · ₹2,300 fixed cost/night</div>'
+                '</div>'
+                '<div class="zo-schema-item">'
+                '<div class="zo-schema-name">user_experiment</div>'
+                '<div class="zo-schema-desc">42,000 assigned users · pre/post RCT metrics</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
 
-    pending_prompt = None
-    for idx, q_text in enumerate(STARTER_QUESTIONS):
-        with chip_cols[idx]:
-            if st.button(q_text, key=f"starter_chip_{idx}", width="stretch"):
-                pending_prompt = q_text
+            st.button("Clear Chat", on_click=_clear_chat, width="stretch")
 
-    st.divider()
+            for topic, prompts in GROUPED_PROMPTS:
+                st.markdown(f'<div class="zo-topic-label">{topic}</div>', unsafe_allow_html=True)
+                for p_idx, p_text in enumerate(prompts):
+                    st.button(
+                        p_text,
+                        key=f"side_prompt_{topic}_{p_idx}",
+                        on_click=_launch_ai_question,
+                        args=(p_text,),
+                        width="stretch",
+                    )
 
-    # Render conversation history
-    for msg in st.session_state["messages"]:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg["role"] == "assistant" and msg.get("sql"):
-                if msg.get("model"):
-                    st.caption(f"Model: `{msg['model']}`")
-                with st.expander("View Executed DuckDB SQL & Result Table"):
-                    st.code(msg["sql"], language="sql", wrap_lines=True)
-                    if msg.get("df") is not None and not msg["df"].empty:
-                        st.dataframe(msg["df"], width="stretch", hide_index=True)
+    with main_col:
+        pending_prompt = st.session_state.pop("pending_ai_prompt", None)
+
+        # Empty-state welcome prompt
+        if not st.session_state["messages"] and not pending_prompt:
+            with st.container(border=True):
+                st.markdown(
+                    "**Ask anything about Zippto Night Owl.** Try a question from the right panel "
+                    "or type your own below (e.g., *\"What is Bengaluru's night AOV in Week 16?\"*)."
+                )
+
+        # Render conversation history
+        for idx, msg in enumerate(st.session_state["messages"]):
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg["role"] == "assistant" and msg.get("sql"):
+                    if msg.get("model"):
+                        st.caption(f"Model: `{msg['model']}`")
+                    auto_fig = _try_auto_chart(msg.get("df"))
+                    if auto_fig is not None:
+                        st.plotly_chart(auto_fig, width="stretch", key=f"ai_chart_{idx}")
+                    with st.expander("View Executed DuckDB SQL & Result Table"):
+                        st.code(msg["sql"], language="sql", wrap_lines=True)
+                        if msg.get("df") is not None and not msg["df"].empty:
+                            st.dataframe(msg["df"], width="stretch", hide_index=True)
+                        else:
+                            st.info("Query returned 0 rows.")
+
+        user_prompt = st.chat_input(
+            "Ask a question about Zippto Night Owl (e.g., What is Bengaluru's night AOV in Week 16?)"
+        )
+        prompt = pending_prompt or user_prompt
+
+        if prompt:
+            st.session_state["messages"].append({"role": "user", "content": prompt})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Generating read-only DuckDB SQL and analyzing..."):
+                    result = answer_question(prompt, snapshot)
+                st.markdown(result["answer"])
+                st.caption(f"Model: `{result['model']}`")
+                auto_fig = _try_auto_chart(result.get("df"))
+                if auto_fig is not None:
+                    st.plotly_chart(auto_fig, width="stretch", key=f"ai_chart_new_{len(st.session_state['messages'])}")
+                with st.expander("View Executed DuckDB SQL & Result Table", expanded=True):
+                    st.code(result["sql"], language="sql", wrap_lines=True)
+                    if result["df"] is not None and not result["df"].empty:
+                        st.dataframe(result["df"], width="stretch", hide_index=True)
                     else:
                         st.info("Query returned 0 rows.")
 
-    user_prompt = st.chat_input("Ask a question about Zippto Night Owl (e.g., What is Bengaluru's night AOV in Week 16?)")
-    prompt = pending_prompt or user_prompt
-
-    if prompt:
-        st.session_state["messages"].append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
-
-        with st.chat_message("assistant"):
-            with st.spinner("Generating read-only DuckDB SQL and analyzing..."):
-                result = answer_question(prompt, snapshot)
-            st.markdown(result["answer"])
-            st.caption(f"Model: `{result['model']}`")
-            with st.expander("View Executed DuckDB SQL & Result Table"):
-                st.code(result["sql"], language="sql", wrap_lines=True)
-                if result["df"] is not None and not result["df"].empty:
-                    st.dataframe(result["df"], width="stretch", hide_index=True)
-                else:
-                    st.info("Query returned 0 rows.")
-
-        st.session_state["messages"].append(
-            {
-                "role": "assistant",
-                "content": result["answer"],
-                "sql": result["sql"],
-                "df": result["df"],
-                "model": result["model"],
-            }
-        )
+            st.session_state["messages"].append(
+                {
+                    "role": "assistant",
+                    "content": result["answer"],
+                    "sql": result["sql"],
+                    "df": result["df"],
+                    "model": result["model"],
+                }
+            )
 
 
 def main() -> None:
+    _init_filter_state()
     orders_df = load_orders()
     store_nights_df = load_store_nights()
     user_exp_df = load_user_experiment()
     snapshot = load_metrics_snapshot()
 
-    cities, hour_bands, week_range, exp_groups, since_launch_only = _render_sidebar()
+    cities, hour_bands, week_range, exp_groups, since_launch_only = _render_sidebar(snapshot)
 
     filtered_orders = filter_orders(
         orders_df,
@@ -1578,35 +1800,43 @@ def main() -> None:
         since_launch_only=since_launch_only,
     )
 
+    # Sidebar CSV download for the active filtered slice
+    st.sidebar.download_button(
+        label=f"Download Filtered Slice (CSV · {len(filtered_orders):,} rows)",
+        data=filtered_orders.to_csv(index=False).encode("utf-8"),
+        file_name="zippto_night_owl_filtered.csv",
+        mime="text/csv",
+        width="stretch",
+        disabled=filtered_orders.empty,
+    )
+
     # Clean white Stripe/Vercel-style executive header card
     render_header(total_orders=len(orders_df))
 
-    tab_exec, tab_econ, tab_exp, tab_ask = st.tabs(
-        [
-            "Executive Overview",
-            "Unit Economics & Simulator",
-            "Experiment & Forecast",
-            "Ask the Data",
-        ]
-    )
-
-    def _render_placeholder(tab_name: str) -> None:
-        st.subheader(tab_name)
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Filtered Orders", f"{len(filtered_orders):,}")
-        c2.metric("Store-Nights Loaded", f"{len(store_nights_df):,}")
-        c3.metric("Assigned Users Loaded", f"{len(user_exp_df):,}")
-        c4.metric("Snapshot Sections", f"{len(snapshot):,}")
-        st.info(
-            f"Placeholder for **{tab_name}**. "
-            f"Active filter selection: cities={cities or ['None']}, "
-            f"hour_bands={hour_bands or ['None']}, "
-            f"weeks={week_range[0]}–{week_range[1]}, "
-            f"since_launch_only={since_launch_only}, "
-            f"exp_groups={exp_groups or ['None']}."
+    # Stateful horizontal segmented navigation
+    if hasattr(st, "segmented_control"):
+        selected_view = st.segmented_control(
+            "Navigation",
+            options=ALL_VIEWS,
+            key="active_view",
+            label_visibility="collapsed",
+        )
+        if not selected_view:
+            selected_view = VIEW_EXEC
+    else:
+        selected_view = st.radio(
+            "Navigation",
+            options=ALL_VIEWS,
+            horizontal=True,
+            key="active_view",
+            label_visibility="collapsed",
         )
 
-    with tab_exec:
+    st.markdown("<div style='height: 0.35rem;'></div>", unsafe_allow_html=True)
+
+    if selected_view == VIEW_AI:
+        _render_ask_the_data(snapshot=snapshot)
+    elif selected_view == VIEW_EXEC:
         _render_executive_overview(
             filtered_orders=filtered_orders,
             store_nights_df=store_nights_df,
@@ -1615,7 +1845,7 @@ def main() -> None:
             week_range=week_range,
             exp_groups=exp_groups,
         )
-    with tab_econ:
+    elif selected_view == VIEW_ECON:
         _render_unit_economics_and_simulator(
             filtered_orders=filtered_orders,
             store_nights_df=store_nights_df,
@@ -1624,15 +1854,13 @@ def main() -> None:
             hour_bands=hour_bands,
             week_range=week_range,
         )
-    with tab_exp:
+    elif selected_view == VIEW_EXP:
         _render_experiment_and_forecast(
             orders_df=orders_df,
             user_exp_df=user_exp_df,
             snapshot=snapshot,
             cities=cities,
         )
-    with tab_ask:
-        _render_ask_the_data(snapshot=snapshot)
 
 
 if __name__ == "__main__":

@@ -124,16 +124,89 @@ def inject_global_css() -> None:
             div.stButton > button {
                 white-space: normal !important;
                 height: auto !important;
-                min-height: 2.6rem !important;
+                min-height: 2.5rem !important;
                 line-height: 1.3 !important;
                 padding: 0.45rem 0.75rem !important;
                 text-align: left !important;
                 justify-content: flex-start !important;
+                border-radius: 9px !important;
             }
             div.stButton > button p {
                 white-space: normal !important;
                 font-size: 0.84rem !important;
                 margin: 0 !important;
+            }
+
+            /* Segmented nav polish */
+            div[data-testid="stSegmentedControl"] button {
+                font-weight: 600 !important;
+                font-size: 0.88rem !important;
+                padding: 0.48rem 0.95rem !important;
+            }
+
+            /* AI Spotlight Card */
+            .zo-ai-spotlight {
+                background: linear-gradient(135deg, #EFF6FF 0%, #FFFFFF 68%);
+                border: 1.5px solid #2563EB;
+                border-radius: 12px;
+                padding: 16px 20px 12px 20px;
+                box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+                margin-bottom: 0.95rem;
+            }
+            .zo-ai-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.35rem;
+                background: #DBEAFE;
+                color: #1D4ED8 !important;
+                border: 1px solid #93C5FD;
+                font-size: 10.5px;
+                font-weight: 700;
+                letter-spacing: 0.06em;
+                text-transform: uppercase;
+                padding: 0.22rem 0.6rem;
+                border-radius: 999px;
+                margin-bottom: 0.45rem;
+            }
+            .zo-ai-prompt {
+                color: #0F172A !important;
+                font-size: 14.5px;
+                font-weight: 600;
+                margin: 0 0 0.25rem 0;
+                line-height: 1.35;
+            }
+            .zo-ai-sub {
+                color: #475569 !important;
+                font-size: 12px;
+                margin: 0;
+            }
+            .zo-schema-item {
+                background: #F8FAFC;
+                border: 1px solid #E2E8F0;
+                border-radius: 8px;
+                padding: 8px 10px;
+                margin-bottom: 6px;
+                font-size: 12px;
+                color: #0F172A !important;
+            }
+            .zo-schema-name {
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                font-weight: 700;
+                color: #1D4ED8 !important;
+                font-size: 12px;
+            }
+            .zo-schema-desc {
+                color: #64748B !important;
+                font-size: 11px;
+                margin-top: 2px;
+            }
+            .zo-topic-label {
+                font-size: 10.5px;
+                font-weight: 700;
+                letter-spacing: 0.06em;
+                text-transform: uppercase;
+                color: #64748B !important;
+                margin: 10px 0 4px 0;
             }
 
             /* Header card */
