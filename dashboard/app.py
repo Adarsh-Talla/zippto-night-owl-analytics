@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from chat_helper import STARTER_QUESTIONS, answer_question
 from data_loader import (
     ALL_CITIES,
     ALL_EXP_GROUPS,
@@ -1459,6 +1460,83 @@ def _render_experiment_and_forecast(
         )
 
 
+def _render_ask_the_data(snapshot: dict) -> None:
+    st.markdown(
+        "### Ask the Data "
+        "<span style='background:#E0F2FE;color:#0369A1;padding:0.18rem 0.55rem;"
+        "border-radius:999px;font-size:0.75rem;font-weight:600;margin-left:0.5rem;vertical-align:middle;'>"
+        "Powered by Open-Weight <code>openai/gpt-oss-120b</code> (Groq) + DuckDB"
+        "</span>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Ask natural-language questions against the cleaned DuckDB views "
+        "(`cleaned_orders`, `store_nights_grid`, `user_experiment`). "
+        "Every answer shows the exact executed read-only SQL and result table."
+    )
+
+    if "messages" not in st.session_state:
+        st.session_state["messages"] = []
+
+    # 5 one-click starter question chips
+    st.markdown("**Quick Starter Questions:**")
+    c_row1 = st.columns(3)
+    c_row2 = st.columns(2)
+    chip_cols = list(c_row1) + list(c_row2)
+
+    pending_prompt = None
+    for idx, q_text in enumerate(STARTER_QUESTIONS):
+        with chip_cols[idx]:
+            if st.button(q_text, key=f"starter_chip_{idx}", width="stretch"):
+                pending_prompt = q_text
+
+    st.divider()
+
+    # Render conversation history
+    for msg in st.session_state["messages"]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg["role"] == "assistant" and msg.get("sql"):
+                if msg.get("model"):
+                    st.caption(f"Model: `{msg['model']}`")
+                with st.expander("View Executed DuckDB SQL & Result Table"):
+                    st.code(msg["sql"], language="sql")
+                    if msg.get("df") is not None and not msg["df"].empty:
+                        st.dataframe(msg["df"], width="stretch", hide_index=True)
+                    else:
+                        st.info("Query returned 0 rows.")
+
+    user_prompt = st.chat_input("Ask a question about Zippto Night Owl (e.g., What is Bengaluru's night AOV in Week 16?)")
+    prompt = pending_prompt or user_prompt
+
+    if prompt:
+        st.session_state["messages"].append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Generating read-only DuckDB SQL and analyzing..."):
+                result = answer_question(prompt, snapshot)
+            st.markdown(result["answer"])
+            st.caption(f"Model: `{result['model']}`")
+            with st.expander("View Executed DuckDB SQL & Result Table"):
+                st.code(result["sql"], language="sql")
+                if result["df"] is not None and not result["df"].empty:
+                    st.dataframe(result["df"], width="stretch", hide_index=True)
+                else:
+                    st.info("Query returned 0 rows.")
+
+        st.session_state["messages"].append(
+            {
+                "role": "assistant",
+                "content": result["answer"],
+                "sql": result["sql"],
+                "df": result["df"],
+                "model": result["model"],
+            }
+        )
+
+
 def main() -> None:
     orders_df = load_orders()
     store_nights_df = load_store_nights()
@@ -1544,7 +1622,7 @@ def main() -> None:
             cities=cities,
         )
     with tab_ask:
-        _render_placeholder("Ask the Data")
+        _render_ask_the_data(snapshot=snapshot)
 
 
 if __name__ == "__main__":

@@ -4,4 +4,4 @@ numpy
 duckdb
 plotly
 pyarrow
-google-genai
+requests
