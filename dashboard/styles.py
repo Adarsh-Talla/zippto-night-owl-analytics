@@ -379,6 +379,57 @@ def inject_global_css() -> None:
             .zo-be-callout strong {
                 color: #1E1B4B !important;
             }
+
+            /* Board-ready Executive Recommendation card */
+            .zo-rec-wrap {
+                background: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-left: 4px solid #1E1B4B;
+                border-radius: 12px;
+                padding: 16px 20px;
+                box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                margin-bottom: 0.9rem;
+            }
+            .zo-rec-kicker {
+                font-size: 10.5px;
+                font-weight: 700;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                color: #4F46E5 !important;
+                margin-bottom: 4px;
+            }
+            .zo-rec-headline {
+                color: #0F172A !important;
+                font-size: 15.5px;
+                font-weight: 700;
+                line-height: 1.35;
+                margin: 0 0 12px 0;
+            }
+            .zo-rec-grid {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 12px;
+            }
+            @media (max-width: 900px) {
+                .zo-rec-grid {
+                    grid-template-columns: 1fr;
+                }
+            }
+            .zo-rec-item {
+                background: #F8FAFC;
+                border: 1px solid #E2E8F0;
+                border-radius: 10px;
+                padding: 11px 13px;
+                font-size: 12.5px;
+                line-height: 1.42;
+                color: #334155 !important;
+            }
+            .zo-rec-item strong {
+                color: #0F172A !important;
+                display: block;
+                margin-bottom: 4px;
+                font-size: 12.8px;
+            }
             .zo-kpi-label {
                 color: #64748B !important;
                 font-size: 11px;

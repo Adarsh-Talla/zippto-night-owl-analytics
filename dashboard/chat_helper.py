@@ -90,8 +90,9 @@ def _get_groq_api_key() -> str | None:
     return env_key.strip() if env_key else None
 
 
-def _open_duckdb() -> duckdb.DuckDBPyConnection:
-    """Create an in-memory DuckDB connection with read-only views over processed parquets."""
+@st.cache_resource(show_spinner=False)
+def _get_duckdb_conn() -> duckdb.DuckDBPyConnection:
+    """Create a single cached read-only in-memory DuckDB connection per server session."""
     con = duckdb.connect(database=":memory:")
     con.execute(f"CREATE VIEW cleaned_orders AS SELECT * FROM read_parquet('{ORDERS_PATH}')")
     con.execute(f"CREATE VIEW store_nights_grid AS SELECT * FROM read_parquet('{STORE_NIGHTS_PATH}')")
@@ -118,12 +119,9 @@ def validate_sql(sql: str) -> str:
 
 def _execute_sql(sql: str, max_rows: int = 50) -> pd.DataFrame:
     safe_sql = validate_sql(sql)
-    con = _open_duckdb()
-    try:
-        df = con.execute(safe_sql).df()
-        return df.head(max_rows)
-    finally:
-        con.close()
+    con = _get_duckdb_conn()
+    df = con.execute(safe_sql).df()
+    return df.head(max_rows)
 
 
 def _call_groq(
