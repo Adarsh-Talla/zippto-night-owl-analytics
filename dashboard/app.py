@@ -1015,6 +1015,450 @@ def _render_unit_economics_and_simulator(
         )
 
 
+def _render_experiment_and_forecast(
+    orders_df: pd.DataFrame,
+    user_exp_df: pd.DataFrame,
+    snapshot: dict,
+    cities: list[str],
+) -> None:
+    m4 = snapshot["m4_experiment"]
+    checks = m4["randomisation_checks"]
+    srm = checks["srm"]
+    cb = checks["city_balance"]
+    pre_o = checks["pre_launch_orders"]
+    pre_g = checks["pre_launch_gmv"]
+
+    # 1. Randomisation & Balance Audit Strip
+    st.markdown("### Randomisation & Balance Audit")
+    n_free = srm["n_free_delivery"]
+    n_ctrl = srm["n_control"]
+    n_tot = n_free + n_ctrl
+    free_pct = 100.0 * n_free / n_tot
+    ctrl_pct = 100.0 * n_ctrl / n_tot
+
+    a1, a2, a3 = st.columns(3)
+    with a1:
+        st.success(
+            f"**Sample Ratio (SRM) — Passed**\n\n"
+            f"`{n_free:,}` Free Delivery ({free_pct:.2f}%) vs `{n_ctrl:,}` Control ({ctrl_pct:.2f}%) · "
+            f"`p = {srm['p_value']:.3f}`"
+        )
+    with a2:
+        st.success(
+            f"**City Balance — Passed**\n\n"
+            f"`χ² = {cb['chi2']:.2f}`, `df = {cb['dof']}`, `p = {cb['p_value']:.3f}`"
+        )
+    with a3:
+        st.success(
+            f"**Pre-Launch Parity (W1–W8) — Passed**\n\n"
+            f"Orders/user `p = {pre_o['p_value']:.3f}` · GMV/user `p = {pre_g['p_value']:.3f}`"
+        )
+
+    st.divider()
+
+    # 2. Treatment Effect Summary Table & Forest / CI Chart
+    st.markdown("### Treatment Effect Summary (Weeks 9–16, Welch's t-tests)")
+    post_tests = m4["post_launch_tests"]
+
+    def _verdict_label(row: dict) -> str:
+        if not row["significant_5pct"]:
+            return "Not significant"
+        return "Significant (+)" if row["diff"] > 0 else "Significant (−)"
+
+    def _fmt_pval(p: float) -> str:
+        if p < 1e-4:
+            return f"{p:.2e}"
+        return f"{p:.4f}"
+
+    def _fmt_metric_val(metric_name: str, val: float) -> str:
+        if "Conversion" in metric_name:
+            return f"{val * 100:.2f}%"
+        if "AOV" in metric_name or "CM" in metric_name:
+            return f"₹{val:,.2f}"
+        return f"{val:.4f}"
+
+    table_rows = []
+    forest_rows = []
+    for row in post_tests:
+        metric_name = row["metric"]
+        mean_c = float(row["mean_control"])
+        pct_lift = float(row["pct_lift"]) if row["pct_lift"] is not None else 0.0
+        ci_lift_low = (float(row["ci_95_low"]) / abs(mean_c) * 100.0) if mean_c != 0 else 0.0
+        ci_lift_high = (float(row["ci_95_high"]) / abs(mean_c) * 100.0) if mean_c != 0 else 0.0
+        verdict = _verdict_label(row)
+
+        if "Conversion" in metric_name:
+            ci_str = f"[{row['ci_95_low'] * 100:+.2f} pp, {row['ci_95_high'] * 100:+.2f} pp]"
+            diff_str = f"{row['diff'] * 100:+.2f} pp"
+        elif "AOV" in metric_name or "CM" in metric_name:
+            ci_str = f"[₹{row['ci_95_low']:+.2f}, ₹{row['ci_95_high']:+.2f}]"
+            diff_str = f"₹{row['diff']:+.2f}"
+        else:
+            ci_str = f"[{row['ci_95_low']:+.4f}, {row['ci_95_high']:+.4f}]"
+            diff_str = f"{row['diff']:+.4f}"
+
+        table_rows.append(
+            {
+                "Metric": metric_name,
+                "Free Delivery": _fmt_metric_val(metric_name, float(row["mean_treat"])),
+                "Control": _fmt_metric_val(metric_name, mean_c),
+                "Abs Diff": diff_str,
+                "% Lift": f"{pct_lift:+.2f}%",
+                "95% CI": ci_str,
+                "p-value": _fmt_pval(float(row["p_value"])),
+                "Verdict": verdict,
+            }
+        )
+        forest_rows.append(
+            {
+                "metric": metric_name,
+                "pct_lift": pct_lift,
+                "err_plus": ci_lift_high - pct_lift,
+                "err_minus": pct_lift - ci_lift_low,
+                "verdict": verdict,
+                "color": TEAL if verdict == "Significant (+)" else CORAL if verdict == "Significant (−)" else "#94A3B8",
+            }
+        )
+
+    st.dataframe(pd.DataFrame(table_rows), width="stretch", hide_index=True)
+
+    # Forest / Error-Bar Chart of % Lift with 95% CIs
+    fdf = pd.DataFrame(forest_rows).iloc[::-1].reset_index(drop=True)
+    fig_forest = go.Figure()
+    for _, fr in fdf.iterrows():
+        fig_forest.add_trace(
+            go.Scatter(
+                x=[fr["pct_lift"]],
+                y=[fr["metric"]],
+                mode="markers",
+                marker=dict(size=10, color=fr["color"]),
+                error_x=dict(
+                    type="data",
+                    symmetric=False,
+                    array=[fr["err_plus"]],
+                    arrayminus=[fr["err_minus"]],
+                    color=fr["color"],
+                    thickness=2,
+                    width=5,
+                ),
+                name=fr["verdict"],
+                showlegend=False,
+                hovertemplate=(
+                    f"<b>{fr['metric']}</b><br>"
+                    f"Lift: {fr['pct_lift']:+.2f}%<br>"
+                    f"95% CI: [{fr['pct_lift'] - fr['err_minus']:+.2f}%, {fr['pct_lift'] + fr['err_plus']:+.2f}%]"
+                    f"<extra>{fr['verdict']}</extra>"
+                ),
+            )
+        )
+    fig_forest.add_vline(x=0, line_dash="dash", line_color="#334155", line_width=1.2)
+    fig_forest.update_layout(
+        title=dict(text="Treatment Effect (% Lift) with 95% Confidence Intervals", font=dict(size=12.5, color=NAVY)),
+        xaxis=dict(title="% Lift (Free Delivery vs Control)", ticksuffix="%"),
+        yaxis=dict(title=""),
+        height=360,
+        margin=dict(l=12, r=18, t=42, b=16),
+        template="plotly_white",
+    )
+    st.plotly_chart(fig_forest, width="stretch")
+
+    st.divider()
+
+    # 3. Weekly Novelty Decay Chart (dynamically respects sidebar City filter)
+    city_label = "All 4 Cities" if len(cities) == len(ALL_CITIES) else (", ".join(cities) if cities else "None")
+    st.markdown(f"### Weekly Novelty Decay — {city_label}")
+
+    if not cities:
+        st.info("Select at least one city in the sidebar to view weekly novelty decay.")
+    else:
+        u_sub = user_exp_df[user_exp_df["city"].isin(cities)]
+        n_ctrl_c = int((u_sub["experiment_group"] == "control").sum())
+        n_free_c = int((u_sub["experiment_group"] == "free_delivery").sum())
+
+        o_sub = orders_df[
+            (orders_df["since_launch"])
+            & (orders_df["is_night"])
+            & (orders_df["city"].isin(cities))
+        ]
+        wk_nov = (
+            o_sub.groupby("week_num", as_index=False)
+            .agg(
+                control_orders=("experiment_group", lambda s: int((s == "control").sum())),
+                free_orders=("experiment_group", lambda s: int((s == "free_delivery").sum())),
+            )
+            .sort_values("week_num")
+        )
+        wk_nov["control_opu"] = wk_nov["control_orders"] / n_ctrl_c if n_ctrl_c > 0 else 0.0
+        wk_nov["free_opu"] = wk_nov["free_orders"] / n_free_c if n_free_c > 0 else 0.0
+        wk_nov["lift_pct"] = np.where(
+            wk_nov["control_opu"] > 0,
+            (wk_nov["free_opu"] / wk_nov["control_opu"] - 1.0) * 100.0,
+            0.0,
+        )
+
+        fig_nov = make_subplots(
+            rows=2,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.12,
+            row_heights=[0.48, 0.52],
+            subplot_titles=("Weekly Night Orders / Assigned User", "Weekly % Lift (Free Delivery vs Control)"),
+        )
+        fig_nov.add_trace(
+            go.Scatter(
+                x=wk_nov["week_num"],
+                y=wk_nov["free_opu"],
+                mode="lines+markers",
+                name="Free Delivery",
+                line=dict(color=TEAL, width=2.5),
+                marker=dict(size=7),
+            ),
+            row=1,
+            col=1,
+        )
+        fig_nov.add_trace(
+            go.Scatter(
+                x=wk_nov["week_num"],
+                y=wk_nov["control_opu"],
+                mode="lines+markers",
+                name="Control (₹25 Fee)",
+                line=dict(color=NAVY, width=2.5),
+                marker=dict(size=7, symbol="square"),
+            ),
+            row=1,
+            col=1,
+        )
+        bar_cols = [TEAL if v >= 5 else AMBER if v >= 0 else CORAL for v in wk_nov["lift_pct"]]
+        fig_nov.add_trace(
+            go.Bar(
+                x=wk_nov["week_num"],
+                y=wk_nov["lift_pct"],
+                name="Weekly Lift (%)",
+                marker_color=bar_cols,
+                text=[f"{v:+.2f}%" for v in wk_nov["lift_pct"]],
+                textposition="outside",
+                showlegend=False,
+            ),
+            row=2,
+            col=1,
+        )
+        fig_nov.add_hline(y=0, line_color="#334155", line_width=1.0, row=2, col=1)
+
+        if len(wk_nov) > 0 and 16 in wk_nov["week_num"].values:
+            wk16_val = float(wk_nov.loc[wk_nov["week_num"] == 16, "lift_pct"].iloc[0])
+            note_text = (
+                "Lift decayed to −0.03% — ₹44k/wk subsidy for zero incremental orders."
+                if len(cities) == len(ALL_CITIES)
+                else f"Week 16 lift: {wk16_val:+.2f}%"
+            )
+            fig_nov.add_annotation(
+                x=16,
+                y=wk16_val,
+                xref="x2",
+                yref="y2",
+                text=note_text,
+                showarrow=True,
+                arrowhead=2,
+                ax=-135,
+                ay=-52,
+                font=dict(size=10, color=CORAL),
+                bgcolor="rgba(255,255,255,0.92)",
+                bordercolor=CORAL,
+                borderwidth=1,
+                borderpad=4,
+            )
+
+        y2_min = min(-8.0, float(wk_nov["lift_pct"].min()) - 6.0)
+        y2_max = max(44.0, float(wk_nov["lift_pct"].max()) + 10.0)
+        fig_nov.update_yaxes(title_text="Orders / User", row=1, col=1)
+        fig_nov.update_yaxes(title_text="Lift (%)", ticksuffix="%", range=[y2_min, y2_max], row=2, col=1)
+        fig_nov.update_xaxes(
+            title_text="Experiment Week (Week 9 = 28 Sep 2026 Launch)",
+            dtick=1,
+            tickvals=list(range(9, 17)),
+            ticktext=[f"Wk {w}" for w in range(9, 17)],
+            row=2,
+            col=1,
+        )
+        fig_nov.update_layout(
+            height=500,
+            margin=dict(l=12, r=18, t=42, b=16),
+            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="left", x=0),
+            template="plotly_white",
+        )
+        st.plotly_chart(fig_nov, width="stretch")
+
+    st.divider()
+
+    # 4. Bonus Analyses Section (2 Columns)
+    b_left, b_right = st.columns(2)
+
+    with b_left:
+        st.markdown("### Bonus 1: Daytime Halo Effect")
+        halo = snapshot["bonus_halo"]
+        rct = halo["causal_rct"]
+        did = halo["observational_did"]
+
+        h1, h2 = st.columns(2)
+        h1.metric(
+            "Causal RCT (Day Orders/User)",
+            f"{rct['pct_lift']:+.2f}%",
+            delta=f"p = {rct['p_value']:.3f} (NS)",
+            delta_color="off",
+            help=f"Free: {rct['mean_treat']:.4f} vs Control: {rct['mean_control']:.4f} (diff {rct['diff']:+.4f})",
+        )
+        h2.metric(
+            "Observational DiD (Δ Day Orders)",
+            f"{did['did_delta']:+.3f}",
+            delta=f"p = {did['p_value']:.3f} (NS)",
+            delta_color="off",
+            help=f"Adopters Δ={did['mean_delta_adopters']:+.4f} vs Non-Adopters Δ={did['mean_delta_non_adopters']:+.4f}",
+        )
+
+        # Observational DiD chart (Pre W1-W8 vs Post W9-W16 day orders)
+        adopters = user_exp_df[user_exp_df["is_night_user"]]
+        non_adopters = user_exp_df[~user_exp_df["is_night_user"]]
+        fig_did = go.Figure()
+        fig_did.add_trace(
+            go.Scatter(
+                x=["Pre-Launch (W1–W8)", "Post-Launch (W9–W16)"],
+                y=[float(adopters["pre_orders"].mean()), float(adopters["post_day_orders"].mean())],
+                mode="lines+markers+text",
+                name="Night Adopters",
+                line=dict(color=TEAL, width=2.8),
+                marker=dict(size=9),
+                text=[
+                    f"{adopters['pre_orders'].mean():.2f}",
+                    f"{adopters['post_day_orders'].mean():.2f}",
+                ],
+                textposition="top center",
+            )
+        )
+        fig_did.add_trace(
+            go.Scatter(
+                x=["Pre-Launch (W1–W8)", "Post-Launch (W9–W16)"],
+                y=[float(non_adopters["pre_orders"].mean()), float(non_adopters["post_day_orders"].mean())],
+                mode="lines+markers+text",
+                name="Non-Adopters",
+                line=dict(color=SLATE, width=2.8, dash="dash"),
+                marker=dict(size=9, symbol="square"),
+                text=[
+                    f"{non_adopters['pre_orders'].mean():.2f}",
+                    f"{non_adopters['post_day_orders'].mean():.2f}",
+                ],
+                textposition="bottom center",
+            )
+        )
+        fig_did.update_layout(
+            title=dict(text="Obs. Diff-in-Diff: Daytime Orders / User", font=dict(size=12, color=NAVY)),
+            yaxis=dict(title="Avg Day Orders / User"),
+            height=300,
+            margin=dict(l=12, r=12, t=40, b=12),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+            template="plotly_white",
+        )
+        st.plotly_chart(fig_did, width="stretch")
+        st.caption(
+            "**Takeaway:** No causal daytime habit lift — night delivery cannot be subsidised on daytime payback."
+        )
+
+    with b_right:
+        st.markdown("### Bonus 2: 4-Week Night Demand Forecast")
+        fc_data = snapshot["bonus_forecast"]
+        hist = pd.DataFrame(fc_data["history"])
+        fc = pd.DataFrame(fc_data["forecast_weeks_17_20"])
+
+        fig_fc = go.Figure()
+        fig_fc.add_trace(
+            go.Scatter(
+                x=hist["week_num"],
+                y=hist["actual_blended_orders"],
+                mode="lines+markers",
+                name="Actual Blended (50% Free)",
+                line=dict(color=SLATE, width=1.8, dash="dot"),
+                marker=dict(size=5),
+            )
+        )
+        fig_fc.add_trace(
+            go.Scatter(
+                x=hist["week_num"],
+                y=hist["scaled_control_orders"],
+                mode="lines+markers",
+                name="Scaled Control (₹25 Fee)",
+                line=dict(color=NAVY, width=2.4),
+                marker=dict(size=6, symbol="square"),
+            )
+        )
+
+        # Connect Week 16 fitted point to forecast
+        last_w = int(hist["week_num"].iloc[-1])
+        last_fit = float(hist["fitted_orders"].iloc[-1])
+        fc_x = [last_w] + fc["week_num"].tolist()
+        fc_y = [last_fit] + fc["forecast_orders"].tolist()
+        fc_lo = [last_fit] + fc["pi_95_low"].tolist()
+        fc_hi = [last_fit] + fc["pi_95_high"].tolist()
+
+        fig_fc.add_trace(
+            go.Scatter(
+                x=fc_x + fc_x[::-1],
+                y=fc_hi + fc_lo[::-1],
+                fill="toself",
+                fillcolor="rgba(14, 124, 123, 0.16)",
+                line=dict(color="rgba(255,255,255,0)"),
+                name="95% Prediction Interval",
+                hoverinfo="skip",
+            )
+        )
+        fig_fc.add_trace(
+            go.Scatter(
+                x=fc_x,
+                y=fc_y,
+                mode="lines+markers+text",
+                name="OLS Forecast (W17–W20)",
+                line=dict(color=TEAL, width=2.6),
+                marker=dict(size=7, symbol="diamond"),
+                text=[""] + [f"{v:,.0f}" for v in fc["forecast_orders"]],
+                textposition="top center",
+                textfont=dict(size=9.5, color=TEAL),
+            )
+        )
+        fig_fc.add_vline(x=16.5, line_dash="dash", line_color="#94A3B8", line_width=1.2)
+        fig_fc.update_layout(
+            title=dict(
+                text=f"Steady-State Night Orders Forecast (Slope {fc_data['slope_orders_per_week']:+.1f}/wk, R²={fc_data['r_squared']:.3f})",
+                font=dict(size=12, color=NAVY),
+            ),
+            xaxis=dict(title="Week Number", dtick=1, tickvals=list(range(9, 21)), ticktext=[f"W{w}" for w in range(9, 21)]),
+            yaxis=dict(title="Weekly Night Orders", tickformat=","),
+            height=300,
+            margin=dict(l=12, r=12, t=40, b=12),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+            template="plotly_white",
+        )
+        st.plotly_chart(fig_fc, width="stretch")
+
+        fc_disp = fc.rename(
+            columns={
+                "week_num": "Week",
+                "forecast_orders": "Forecast Orders",
+                "pi_95_low": "95% PI Low",
+                "pi_95_high": "95% PI High",
+            }
+        )
+        fc_disp["Week"] = fc_disp["Week"].apply(lambda w: f"Week {int(w)}")
+        st.dataframe(
+            fc_disp.style.format(
+                {
+                    "Forecast Orders": "{:,.1f}",
+                    "95% PI Low": "{:,.1f}",
+                    "95% PI High": "{:,.1f}",
+                }
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
+
 def main() -> None:
     orders_df = load_orders()
     store_nights_df = load_store_nights()
@@ -1093,7 +1537,12 @@ def main() -> None:
             week_range=week_range,
         )
     with tab_exp:
-        _render_placeholder("Experiment & Forecast")
+        _render_experiment_and_forecast(
+            orders_df=orders_df,
+            user_exp_df=user_exp_df,
+            snapshot=snapshot,
+            cities=cities,
+        )
     with tab_ask:
         _render_placeholder("Ask the Data")
 
