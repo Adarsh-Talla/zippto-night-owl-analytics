@@ -120,8 +120,12 @@ def validate_sql(sql: str) -> str:
 def _execute_sql(sql: str, max_rows: int = 50) -> pd.DataFrame:
     safe_sql = validate_sql(sql)
     con = _get_duckdb_conn()
-    df = con.execute(safe_sql).df()
-    return df.head(max_rows)
+    cur = con.cursor()
+    try:
+        df = cur.execute(safe_sql).df()
+        return df.head(max_rows)
+    finally:
+        cur.close()
 
 
 def _call_groq(
