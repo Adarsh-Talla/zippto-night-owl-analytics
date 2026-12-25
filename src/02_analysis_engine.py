@@ -846,7 +846,8 @@ def make_fig3_novelty_decay(weekly_novelty: list[dict[str, Any]]) -> None:
     ax2.annotate(
         "Effect vanished\nby Week 16",
         xy=(wks[-1], lift[-1]),
-        xytext=(wks[-1] - 1.75, 13.5),
+        xytext=(15.05, 24.0),
+        ha="center",
         arrowprops=dict(arrowstyle="->", color=CORAL, lw=1.0),
         fontsize=8.5,
         color=CORAL,
