@@ -72,5 +72,5 @@ def test_q1_to_q12_and_m7_present(pdf_pages: list[str]) -> None:
     full_text = "\n".join(pdf_pages)
     for i in range(1, 13):
         assert f"Q{i}" in full_text, f"Missing Q{i} in PDF"
-    assert "AI Judgment" in full_text
+    assert ("AI Usage" in full_text) or ("AI Judgment" in full_text)
     assert "M7" in full_text

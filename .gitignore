@@ -1,7 +1,8 @@
-# Raw data & local secrets (never commit)
+# Raw data, local secrets & personal notes (never commit)
 data/raw/
 .env
 .streamlit/secrets.toml
+notes/
 
 # Python & IDE
 .venv/

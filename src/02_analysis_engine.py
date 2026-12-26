@@ -929,8 +929,9 @@ def make_fig4_demand_forecast(forecast_data: dict[str, Any]) -> None:
     ax.set_xlabel("Week Number")
     ax.set_ylabel("Weekly Night Orders")
     ax.set_title(
-        f"4-Week Night Demand Forecast (Post-Novelty ₹25 Fee Baseline, Slope {forecast_data['slope_orders_per_week']:+.1f} orders/wk)",
+        f"4-Week Night Demand Forecast (₹25 Fee Baseline, {forecast_data['slope_orders_per_week']:+.1f} ord/wk)",
         color=NAVY,
+        fontsize=12,
         pad=12,
     )
     ax.legend(loc="lower right")
@@ -941,7 +942,7 @@ def make_fig4_demand_forecast(forecast_data: dict[str, Any]) -> None:
         f"OLS fit on scaled Control weekly night orders (Weeks 9–16; R² = {forecast_data['r_squared']:.3f}).",
         ha="center", fontsize=8.5, color=MUTED,
     )
-    fig.savefig(FIGURES_DIR / "fig4_demand_forecast.png")
+    fig.savefig(FIGURES_DIR / "fig4_demand_forecast.png", bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
 
 
